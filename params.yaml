@@ -31,3 +31,10 @@ xgboost:
   learning_rate: 0.05
   subsample: 0.8
   colsample_bytree: 0.8
+
+
+calibration:
+  method: sigmoid    # temporary, the script decide the one thas gonna be used
+  cv: 3
+gate:
+  min_gain: 0.02  
