@@ -79,3 +79,36 @@ stages:
       hash: md5
       md5: 804ca1c0cc9a47ad3360374cb91dd501
       size: 1815
+  calibrate_threshold:
+    cmd: python predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    deps:
+    - path: data/processed/train.csv
+      hash: md5
+      md5: d628d9fe8aca6d2174720e362d10aae9
+      size: 419194
+    - path: models/model.joblib
+      hash: md5
+      md5: fa30acdf6f75521821b6b2f6dd7401c1
+      size: 462172
+    - path: predictive_maintenance_mlops/modeling/calibrate_threshold.py
+      hash: md5
+      md5: 8b3836df1c2a640ce830215f4e4fc83e
+      size: 4075
+    params:
+      params.yaml:
+        calibration:
+          method: sigmoid
+          cv: 3
+    outs:
+    - path: models/final_model.joblib
+      hash: md5
+      md5: b7af0c4486d4cb4d69c826f9be77ef4e
+      size: 1363792
+    - path: reports/figures/threshold_sensitivity.png
+      hash: md5
+      md5: 19a9474078e8f29321e4af89e57369c0
+      size: 32577
+    - path: reports/threshold.json
+      hash: md5
+      md5: f2aa0daa745c1af4428ea35b632b9db7
+      size: 258
