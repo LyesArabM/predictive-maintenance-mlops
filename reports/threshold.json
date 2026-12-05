@@ -1,0 +1,14 @@
+{
+  "threshold": 0.21,
+  "cost_ratio": 10,
+  "recall_target": 0.8,
+  "oof_recall_at_threshold": 0.8450184501845018,
+  "sensitivity": {
+    "2": 0.43,
+    "5": 0.29,
+    "10": 0.21,
+    "20": 0.04,
+    "50": 0.01
+  },
+  "calibration": "sigmoid"
+}
