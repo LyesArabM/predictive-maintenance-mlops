@@ -16,9 +16,9 @@ classifiers = [
 requires-python = ">=3.12"
 
 [tool.ruff]
-line-length = 99
+line-length = 100
 src = ["predictive_maintenance_mlops"]
-include = ["pyproject.toml", "predictive_maintenance_mlops/**/*.py"]
+include = ["pyproject.toml", "predictive_maintenance_mlops/**/*.py", "flows/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
 extend-select = ["I"]  # Add import sorting
@@ -27,5 +27,5 @@ extend-select = ["I"]  # Add import sorting
 known-first-party = ["predictive_maintenance_mlops"]
 force-sort-within-sections = true
 
-
-include = ["pyproject.toml", "predictive_maintenance_mlops/**/*.py", "flows/**/*.py", "tests/**/*.py"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]

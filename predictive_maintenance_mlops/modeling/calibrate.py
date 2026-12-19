@@ -1,4 +1,5 @@
 """S2.5: compare none / sigmoid / isotonic with repeated stratified CV (train only)."""
+
 import json
 import os
 from pathlib import Path
@@ -16,8 +17,14 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 from sklearn.model_selection import RepeatedStratifiedKFold
 
 TARGET = "Machine failure"
-FEATURES = ["Type", "Air temperature [K]", "Process temperature [K]",
-            "Rotational speed [rpm]", "Torque [Nm]", "Tool wear [min]"]
+FEATURES = [
+    "Type",
+    "Air temperature [K]",
+    "Process temperature [K]",
+    "Rotational speed [rpm]",
+    "Torque [Nm]",
+    "Tool wear [min]",
+]
 METHODS = ["none", "sigmoid", "isotonic"]
 
 
@@ -38,7 +45,7 @@ def main():
 
     for m in METHODS:
         briers, praucs = [], []
-        p_rep0 = np.full(len(y), np.nan)            # one prediction per row (1st repeat)
+        p_rep0 = np.full(len(y), np.nan)  # one prediction per row (1st repeat)
         for i, (tr, te) in enumerate(cv.split(X, y)):
             model = make_model(base, m).fit(X.iloc[tr], y[tr])
             p = model.predict_proba(X.iloc[te])[:, 1]
@@ -47,8 +54,10 @@ def main():
             if i < 5:
                 p_rep0[te] = p
         results[m] = {
-            "brier_mean": float(np.mean(briers)), "brier_std": float(np.std(briers)),
-            "pr_auc_mean": float(np.mean(praucs)), "pr_auc_std": float(np.std(praucs)),
+            "brier_mean": float(np.mean(briers)),
+            "brier_std": float(np.std(briers)),
+            "pr_auc_mean": float(np.mean(praucs)),
+            "pr_auc_std": float(np.std(praucs)),
         }
         pooled[m] = p_rep0
         print(m, results[m])
@@ -84,8 +93,7 @@ def main():
         for m, r in results.items():
             with mlflow.start_run(run_name=f"calib_{m}"):
                 mlflow.log_param("method", m)
-                mlflow.log_metrics({"brier_mean": r["brier_mean"],
-                                    "pr_auc_mean": r["pr_auc_mean"]})
+                mlflow.log_metrics({"brier_mean": r["brier_mean"], "pr_auc_mean": r["pr_auc_mean"]})
                 mlflow.log_artifact("reports/figures/calibration_curve.png")
 
 

@@ -1,6 +1,6 @@
-import yaml
 from dotenv import load_dotenv
 from mlflow.tracking import MlflowClient
+import yaml
 
 MODEL = "ai4i-failure-model"
 
@@ -11,7 +11,8 @@ def metrics_of(client, mv):
 
 def main():
     load_dotenv()
-    min_gain = yaml.safe_load(open("params.yaml"))["gate"]["min_gain"]
+    with open("params.yaml") as f:
+        min_gain = yaml.safe_load(f)["gate"]["min_gain"]
     client = MlflowClient()
 
     champion = client.get_model_version_by_alias(MODEL, "champion")
@@ -25,8 +26,12 @@ def main():
     m_champ, m_chal = metrics_of(client, champion), metrics_of(client, challenger)
     pr_champ, pr_chal = m_champ["pr_auc_mean"], m_chal["pr_auc_mean"]
     gain = pr_chal - pr_champ
-    print(f"champion   v{champion.version}: PR-AUC {pr_champ:.4f} | Brier {m_champ.get('brier_mean')}")
-    print(f"challenger v{challenger.version}: PR-AUC {pr_chal:.4f} | Brier {m_chal.get('brier_mean')}")
+    print(
+        f"champion   v{champion.version}: PR-AUC {pr_champ:.4f} | Brier {m_champ.get('brier_mean')}"
+    )
+    print(
+        f"challenger v{challenger.version}: PR-AUC {pr_chal:.4f} | Brier {m_chal.get('brier_mean')}"
+    )
     print(f"gain = {gain:+.4f} (min_gain = {min_gain})")
 
     promote = False

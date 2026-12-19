@@ -1,16 +1,17 @@
 from pathlib import Path
 
 import pandas as pd
-import yaml
 from sklearn.model_selection import train_test_split
+import yaml
 
 
 def main() -> None:
-    params = yaml.safe_load(open("params.yaml"))["split"]
+    with open("params.yaml") as f:
+        params = yaml.safe_load(f)["split"]
 
     df = pd.read_csv(params["raw_path"])
 
-    # Stratify on failure AND product type 
+    # Stratify on failure AND product type
     strat = df["Machine failure"].astype(str) + "_" + df["Type"]
 
     train, test = train_test_split(

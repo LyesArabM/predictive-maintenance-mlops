@@ -4,7 +4,6 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
-import yaml
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import fbeta_score, make_scorer
@@ -12,6 +11,7 @@ from sklearn.model_selection import RepeatedStratifiedKFold, cross_validate
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBClassifier
+import yaml
 
 from predictive_maintenance_mlops.features import DERIVED_NAMES, DerivedFeatures
 
@@ -31,9 +31,7 @@ TRUSTED_TYPES = [
 
 def make_model(name, seed, xgb_params, scale_pos_weight):
     if name == "logreg":
-        return LogisticRegression(
-            class_weight="balanced", max_iter=1000, random_state=seed
-        )
+        return LogisticRegression(class_weight="balanced", max_iter=1000, random_state=seed)
     if name == "xgboost":
         return XGBClassifier(
             **xgb_params,
@@ -60,9 +58,7 @@ def build_pipeline(exp, base_num, seed, xgb_params, scale_pos_weight):
             ),
         )
     )
-    steps.append(
-        ("model", make_model(exp["model"], seed, xgb_params, scale_pos_weight))
-    )
+    steps.append(("model", make_model(exp["model"], seed, xgb_params, scale_pos_weight)))
     return Pipeline(steps)
 
 
@@ -122,7 +118,8 @@ def log_to_mlflow(experiments, results, best_name, best_pipeline, params, column
 
 
 def main() -> None:
-    all_params = yaml.safe_load(open("params.yaml"))
+    with open("params.yaml") as f:
+        all_params = yaml.safe_load(f)
     params = all_params["train"]
     xgb_params = all_params["xgboost"]
     split_params = all_params["split"]
@@ -144,9 +141,7 @@ def main() -> None:
     experiments = params["experiments"]
     results = {}
     for exp in experiments:
-        pipe = build_pipeline(
-            exp, base_num, params["seed"], xgb_params, scale_pos_weight
-        )
+        pipe = build_pipeline(exp, base_num, params["seed"], xgb_params, scale_pos_weight)
         results[exp["name"]] = evaluate(pipe, X, y, cv)
         pr = results[exp["name"]]["pr_auc"]
         print(f"{exp['name']:<18} PR-AUC {pr['mean']:.3f} +/- {pr['std']:.3f}")
@@ -156,9 +151,7 @@ def main() -> None:
     best_exp = next(e for e in experiments if e["name"] == best_name)
     print(f"best: {best_name}")
 
-    best_pipeline = build_pipeline(
-        best_exp, base_num, params["seed"], xgb_params, scale_pos_weight
-    )
+    best_pipeline = build_pipeline(best_exp, base_num, params["seed"], xgb_params, scale_pos_weight)
     best_pipeline.fit(X, y)
 
     model_path = Path(params["model_path"])
@@ -173,9 +166,7 @@ def main() -> None:
     # Log to MLflow only if credentials are configured, so a teammate or
     # the CI can still run the pipeline without them
     if os.getenv("MLFLOW_TRACKING_URI"):
-        log_to_mlflow(
-            experiments, results, best_name, best_pipeline, params, list(X.columns)
-        )
+        log_to_mlflow(experiments, results, best_name, best_pipeline, params, list(X.columns))
 
 
 if __name__ == "__main__":
