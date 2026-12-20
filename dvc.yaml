@@ -25,11 +25,12 @@ stages:
     - ${train.metrics_path}:
         cache: false
   calibrate_threshold:
-    cmd: python predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    cmd: python -m predictive_maintenance_mlops.modeling.calibrate_threshold
     deps:
     - data/processed/train.csv
     - models/model.joblib
     - predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    - predictive_maintenance_mlops/features.py
     params:
     - calibration
     outs:

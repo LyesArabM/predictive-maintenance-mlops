@@ -3,6 +3,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from predictive_maintenance_mlops.features import DERIVED_NAMES
+
 MODEL = Path("models/final_model.joblib")
 pytestmark = pytest.mark.skipif(not MODEL.exists(), reason="model missing (run dvc pull)")
 
@@ -34,12 +36,27 @@ def rows():
     )
 
 
-def test_model_expects_exactly_the_six_raw_columns(model):
-    assert list(model.feature_names_in_) == RAW
+def model_input_columns(model):
+    """Colonnes vues par le premier step fitté qui les enregistre (le préprocesseur)."""
+    if hasattr(model, "calibrated_classifiers_"):
+        est = model.calibrated_classifiers_[0].estimator
+    else:
+        est = model
+    steps = [s for _, s in est.steps] if hasattr(est, "steps") else [est]
+    for step in steps:
+        if hasattr(step, "feature_names_in_"):
+            return list(step.feature_names_in_)
+    raise AssertionError("no fitted step exposes feature_names_in_")
+
+
+def test_model_inputs_are_raw_plus_derived_only(model):
+    cols = set(model_input_columns(model))
+    assert set(RAW) <= cols
+    assert cols <= set(RAW) | set(DERIVED_NAMES)
 
 
 def test_no_leakage_column_in_model_inputs(model):
-    assert set(model.feature_names_in_).isdisjoint(LEAK)
+    assert set(model_input_columns(model)).isdisjoint(LEAK)
 
 
 def test_predict_proba_shape_and_range(model):
