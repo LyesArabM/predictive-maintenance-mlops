@@ -43,6 +43,10 @@ stages:
       hash: md5
       md5: 0697b2e71cab55a363457a22bfee0c2b
       size: 6215
+    - path: reports/validation.json
+      hash: md5
+      md5: 90d2b72ab6cc1d36cd831e209023c017
+      size: 126
     params:
       params.yaml:
         train:
@@ -116,3 +120,23 @@ stages:
       hash: md5
       md5: f2aa0daa745c1af4428ea35b632b9db7
       size: 258
+  validate:
+    cmd: python -m predictive_maintenance_mlops.validate_data
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: 01bf9a19a325ea440f6666bab5b21068
+      size: 104873
+    - path: data/processed/train.csv
+      hash: md5
+      md5: d628d9fe8aca6d2174720e362d10aae9
+      size: 419194
+    - path: predictive_maintenance_mlops/validate_data.py
+      hash: md5
+      md5: 38530ac4cf348d1bc19ec4399327d84e
+      size: 2691
+    outs:
+    - path: reports/validation.json
+      hash: md5
+      md5: 90d2b72ab6cc1d36cd831e209023c017
+      size: 126

@@ -1,0 +1,10 @@
+{
+  "train.csv": {
+    "rows": 8000,
+    "valid": true
+  },
+  "test.csv": {
+    "rows": 2000,
+    "valid": true
+  }
+}
