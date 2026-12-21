@@ -45,8 +45,8 @@ stages:
       size: 6215
     - path: reports/validation.json
       hash: md5
-      md5: 90d2b72ab6cc1d36cd831e209023c017
-      size: 126
+      md5: 1753636619fff7532d4967ac3c849d45
+      size: 168
     params:
       params.yaml:
         train:
