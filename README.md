@@ -14,7 +14,10 @@ An end-to-end MLOps project for predictive maintenance: a reproducible pipeline 
 git clone https://github.com/LyesArabM/predictive-maintenance-mlops.git
 cd predictive-maintenance-mlops
 uv venv --python 3.12
-source .venv/Scripts/activate        # Linux/macOS: source .venv/bin/activate
+# Windows PowerShell:
+.venv\Scripts\Activate.ps1
+# Linux/macOS:
+source .venv/bin/activate
 uv pip install -r requirements.txt
 
 # DVC remote credentials (DagsHub token, never committed)
