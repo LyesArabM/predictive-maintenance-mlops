@@ -13,4 +13,5 @@ mlflow
 skops
 dvc
 prefect
+great-expectations
 -e .

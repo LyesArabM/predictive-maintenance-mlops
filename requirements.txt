@@ -15,4 +15,4 @@ tqdm==4.70.1
 typer==0.29.3
 xgboost==3.4.1
 -e .
-pandera[pandas]==0.37.1
+great-expectations==1.25.0
