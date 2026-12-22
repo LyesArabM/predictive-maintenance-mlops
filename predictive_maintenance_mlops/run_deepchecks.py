@@ -1,18 +1,19 @@
+from importlib import import_module
 from pathlib import Path
 
+import joblib
+import pandas as pd
 from sklearn.metrics import _scorer
 
 # Workaround: Deepchecks asks for the old 'max_error' scorer name
 _scorer._SCORERS.setdefault("max_error", _scorer._SCORERS["neg_max_error"])
 
-import joblib  # noqa: E402
-import pandas as pd  # noqa: E402
-from deepchecks.tabular import Dataset  # noqa: E402
-from deepchecks.tabular.suites import (  # noqa: E402
-    data_integrity,
-    model_evaluation,
-    train_test_validation,
-)
+tabular = import_module("deepchecks.tabular")
+suites = import_module("deepchecks.tabular.suites")
+Dataset = tabular.Dataset
+data_integrity = suites.data_integrity
+model_evaluation = suites.model_evaluation
+train_test_validation = suites.train_test_validation
 
 FEATURES = ["Type", "Air temperature [K]", "Process temperature [K]",
             "Rotational speed [rpm]", "Torque [Nm]", "Tool wear [min]"]
