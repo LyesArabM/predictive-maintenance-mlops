@@ -33,6 +33,51 @@ To log to MLflow and run the promotion gate, create a `.env` file with
 `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`,
 then run `python flows/pipeline.py` (it chains `dvc repro` and the promotion gate; the test-set evaluation is excluded on purpose, it is a one-off step).
 
+## Prediction API
+
+The FastAPI service loads the calibrated model and threshold produced by the
+pipeline. After running `dvc pull` or `dvc repro`, install the API dependencies
+in the project environment:
+
+```bash
+uv pip install fastapi "uvicorn[standard]" httpx
+```
+
+Start the local development server from the repository root:
+
+```bash
+uvicorn api.main:app --reload
+```
+
+The interactive API documentation is available at
+`http://127.0.0.1:8000/docs`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Confirms the API process is running. |
+| `GET /ready` | Confirms the model and threshold loaded; returns HTTP 503 otherwise. |
+| `POST /v1/predict` | Validates one machine reading and returns its failure probability, threshold flag, risk level, model version, and prediction ID. |
+
+Example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/predict \
+  -H "Content-Type: application/json" \
+  -d '{"type":"L","air_temperature_k":300,"process_temperature_k":310,"rotational_speed_rpm":1500,"torque_nm":40,"tool_wear_min":50}'
+```
+
+Predictions are logged to `data/predictions.db` by default; this file is local
+and is not committed. The model, threshold, database path, and reported model
+version can be configured with `MODEL_PATH`, `THRESHOLD_PATH`, `PREDICTION_DB`,
+and `MODEL_VERSION`, respectively. The API currently has no authentication and
+is intended for local development.
+
+Run the API tests with the development dependencies installed:
+
+```bash
+pytest api/tests -q
+```
+
 ## Pipeline
 
 `split` (stratified train/test) → `validate` (Great Expectations schema checks on both splits) → `train` (4 experiments, 5-fold × 3-repeat stratified CV) → `calibrate_threshold` (calibrated final model and cost-optimal threshold).
