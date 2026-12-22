@@ -15,8 +15,14 @@ data_integrity = suites.data_integrity
 model_evaluation = suites.model_evaluation
 train_test_validation = suites.train_test_validation
 
-FEATURES = ["Type", "Air temperature [K]", "Process temperature [K]",
-            "Rotational speed [rpm]", "Torque [Nm]", "Tool wear [min]"]
+FEATURES = [
+    "Type",
+    "Air temperature [K]",
+    "Process temperature [K]",
+    "Rotational speed [rpm]",
+    "Torque [Nm]",
+    "Tool wear [min]",
+]
 LABEL = "Machine failure"
 
 REPORT_CSS = """
@@ -80,19 +86,19 @@ train = load("data/processed/train.csv")
 test = load("data/processed/test.csv")
 
 out = "reports/deepchecks"
-integrity_report = data_integrity().run(train).save_as_html(
-    f"{out}/integrity.html", as_widget=False
+integrity_report = (
+    data_integrity().run(train).save_as_html(f"{out}/integrity.html", as_widget=False)
 )
 apply_report_theme(integrity_report)
 
-train_test_report = train_test_validation().run(train, test).save_as_html(
-    f"{out}/train_test.html", as_widget=False
+train_test_report = (
+    train_test_validation().run(train, test).save_as_html(f"{out}/train_test.html", as_widget=False)
 )
 apply_report_theme(train_test_report)
 
 model = joblib.load("models/model.joblib")
 
-model_report = model_evaluation().run(train, test, model).save_as_html(
-    f"{out}/model.html", as_widget=False
+model_report = (
+    model_evaluation().run(train, test, model).save_as_html(f"{out}/model.html", as_widget=False)
 )
 apply_report_theme(model_report)
