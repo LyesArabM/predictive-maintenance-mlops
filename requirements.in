@@ -1,0 +1,17 @@
+numpy
+pandas
+scikit-learn
+xgboost
+joblib
+PyYAML
+python-dotenv
+loguru
+tqdm
+typer
+matplotlib
+mlflow
+skops
+dvc
+prefect
+great-expectations
+-e .

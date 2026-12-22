@@ -1,4 +1,5 @@
 """S2.6: cost-optimal threshold + final calibrated model (train only)."""
+
 import json
 from pathlib import Path
 
@@ -15,10 +16,16 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 
 TARGET = "Machine failure"
-FEATURES = ["Type", "Air temperature [K]", "Process temperature [K]",
-            "Rotational speed [rpm]", "Torque [Nm]", "Tool wear [min]"]
+FEATURES = [
+    "Type",
+    "Air temperature [K]",
+    "Process temperature [K]",
+    "Rotational speed [rpm]",
+    "Torque [Nm]",
+    "Tool wear [min]",
+]
 RATIOS = [2, 5, 10, 20, 50]
-MAIN_RATIO, RECALL_TARGET = 10, 0.80      # assumptions: label them as such everywhere
+MAIN_RATIO, RECALL_TARGET = 10, 0.80  # assumptions: label them as such everywhere
 THR = np.round(np.arange(0.01, 1.0, 0.01), 2)
 
 
@@ -48,7 +55,8 @@ def pick(cost, tol=0.05):
 
 
 def main():
-    params = yaml.safe_load(open("params.yaml"))["calibration"]
+    with open("params.yaml") as f:
+        params = yaml.safe_load(f)["calibration"]
     train = pd.read_csv("data/processed/train.csv")
     X, y = train[FEATURES], train[TARGET].to_numpy()
     base = joblib.load("models/model.joblib")
@@ -56,7 +64,10 @@ def main():
 
     # out-of-fold probabilities: each row predicted by a model that never saw it
     oof = cross_val_predict(
-        model, X, y, method="predict_proba",
+        model,
+        X,
+        y,
+        method="predict_proba",
         cv=StratifiedKFold(5, shuffle=True, random_state=42),
     )[:, 1]
 
@@ -94,14 +105,19 @@ def main():
     plt.ylabel("chosen threshold")
     plt.savefig("reports/figures/threshold_sensitivity.png", dpi=150, bbox_inches="tight")
 
-    Path("reports/threshold.json").write_text(json.dumps({
-        "threshold": t,
-        "cost_ratio": MAIN_RATIO,
-        "recall_target": RECALL_TARGET,
-        "oof_recall_at_threshold": recall_at_t,
-        "sensitivity": {str(k): v for k, v in sens.items()},
-        "calibration": params["method"],
-    }, indent=2))
+    Path("reports/threshold.json").write_text(
+        json.dumps(
+            {
+                "threshold": t,
+                "cost_ratio": MAIN_RATIO,
+                "recall_target": RECALL_TARGET,
+                "oof_recall_at_threshold": recall_at_t,
+                "sensitivity": {str(k): v for k, v in sens.items()},
+                "calibration": params["method"],
+            },
+            indent=2,
+        )
+    )
 
     # final calibrated model fitted on the whole train set
     Path("models").mkdir(exist_ok=True)

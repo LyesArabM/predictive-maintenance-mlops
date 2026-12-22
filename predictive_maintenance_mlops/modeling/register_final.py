@@ -26,9 +26,12 @@ def main():
             "MLFLOW_TRACKING_URI is not set to a remote server. Run `source .env` first."
         )
 
-    method = yaml.safe_load(open("params.yaml"))["calibration"]["method"]
-    cal = json.load(open("reports/calibration.json"))["results"][method]
-    thr = json.load(open("reports/threshold.json"))
+    with open("params.yaml") as f:
+        method = yaml.safe_load(f)["calibration"]["method"]
+    with open("reports/calibration.json") as f:
+        cal = json.load(f)["results"][method]
+    with open("reports/threshold.json") as f:
+        thr = json.load(f)
     final = joblib.load("models/final_model.joblib")
 
     mlflow.set_experiment("calibrated_final")
@@ -36,10 +39,12 @@ def main():
         mlflow.log_param("calibration", method)
         mlflow.log_param("threshold", thr["threshold"])
         mlflow.log_param("cost_ratio", thr["cost_ratio"])
-        mlflow.log_metrics({
-            "pr_auc_mean": cal["pr_auc_mean"],   # cross-validation numbers from S2.5
-            "brier_mean": cal["brier_mean"],
-        })
+        mlflow.log_metrics(
+            {
+                "pr_auc_mean": cal["pr_auc_mean"],  # cross-validation numbers from S2.5
+                "brier_mean": cal["brier_mean"],
+            }
+        )
         mlflow.sklearn.log_model(
             final,
             name="model",

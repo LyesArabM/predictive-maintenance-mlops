@@ -9,8 +9,8 @@ stages:
       size: 522048
     - path: predictive_maintenance_mlops/split.py
       hash: md5
-      md5: a7feb966e60b50ccf5c126497bfddf44
-      size: 1044
+      md5: 9921273e6e98f7179801bfa5b9b61f08
+      size: 1067
     params:
       params.yaml:
         split:
@@ -37,12 +37,16 @@ stages:
       size: 419194
     - path: predictive_maintenance_mlops/features.py
       hash: md5
-      md5: 9c9a3420e28d9721a17847691edeab6f
-      size: 918
+      md5: 8997494076d6ad1a3ea916140f315911
+      size: 920
     - path: predictive_maintenance_mlops/modeling/train.py
       hash: md5
-      md5: b71b345aad789cc8733453dbcf3eeeaf
-      size: 6295
+      md5: 0697b2e71cab55a363457a22bfee0c2b
+      size: 6215
+    - path: reports/validation.json
+      hash: md5
+      md5: 1753636619fff7532d4967ac3c849d45
+      size: 168
     params:
       params.yaml:
         train:
@@ -80,7 +84,7 @@ stages:
       md5: 804ca1c0cc9a47ad3360374cb91dd501
       size: 1815
   calibrate_threshold:
-    cmd: python predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    cmd: python -m predictive_maintenance_mlops.modeling.calibrate_threshold
     deps:
     - path: data/processed/train.csv
       hash: md5
@@ -90,10 +94,14 @@ stages:
       hash: md5
       md5: fa30acdf6f75521821b6b2f6dd7401c1
       size: 462172
+    - path: predictive_maintenance_mlops/features.py
+      hash: md5
+      md5: 8997494076d6ad1a3ea916140f315911
+      size: 920
     - path: predictive_maintenance_mlops/modeling/calibrate_threshold.py
       hash: md5
-      md5: 8b3836df1c2a640ce830215f4e4fc83e
-      size: 4075
+      md5: 6dc0563f8f43aa938453f1e1885d1cf2
+      size: 4255
     params:
       params.yaml:
         calibration:
@@ -112,3 +120,23 @@ stages:
       hash: md5
       md5: f2aa0daa745c1af4428ea35b632b9db7
       size: 258
+  validate:
+    cmd: python -m predictive_maintenance_mlops.validate_data
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: 01bf9a19a325ea440f6666bab5b21068
+      size: 104873
+    - path: data/processed/train.csv
+      hash: md5
+      md5: d628d9fe8aca6d2174720e362d10aae9
+      size: 419194
+    - path: predictive_maintenance_mlops/validate_data.py
+      hash: md5
+      md5: ff57188df467789982ef9f8ea99dbc2d
+      size: 4557
+    outs:
+    - path: reports/validation.json
+      hash: md5
+      md5: 1753636619fff7532d4967ac3c849d45
+      size: 168

@@ -150,6 +150,7 @@ celerybeat.pid
 # Environments
 .env
 .venv
+.venv-checks
 env/
 venv/
 ENV/

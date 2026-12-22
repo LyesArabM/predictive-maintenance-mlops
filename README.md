@@ -14,7 +14,10 @@ An end-to-end MLOps project for predictive maintenance: a reproducible pipeline 
 git clone https://github.com/LyesArabM/predictive-maintenance-mlops.git
 cd predictive-maintenance-mlops
 uv venv --python 3.12
-source .venv/Scripts/activate        # Linux/macOS: source .venv/bin/activate
+# Windows PowerShell:
+.venv\Scripts\Activate.ps1
+# Linux/macOS:
+source .venv/bin/activate
 uv pip install -r requirements.txt
 
 # DVC remote credentials (DagsHub token, never committed)
@@ -32,7 +35,7 @@ then run `python flows/pipeline.py` (it chains `dvc repro` and the promotion gat
 
 ## Pipeline
 
-`split` (stratified train/test) → `train` (4 experiments, 5-fold × 3-repeat stratified CV) → `calibrate_threshold` (calibrated final model and cost-optimal threshold).
+`split` (stratified train/test) → `validate` (Great Expectations schema checks on both splits) → `train` (4 experiments, 5-fold × 3-repeat stratified CV) → `calibrate_threshold` (calibrated final model and cost-optimal threshold).
 
 ## Model selection (cross-validation on the train set)
 
@@ -115,7 +118,7 @@ Synthetic data, rule-based failures, 68 test positives (wide confidence interval
 │
 ├── docs               <- A default mkdocs project; see www.mkdocs.org for details
 │
-├── dvc.yaml           <- DVC pipeline: split, train, calibrate_threshold
+├── dvc.yaml           <- DVC pipeline: split, validate, train, calibrate_threshold
 ├── params.yaml        <- Parameters (split, training, XGBoost, calibration, promotion gate)
 │
 ├── flows

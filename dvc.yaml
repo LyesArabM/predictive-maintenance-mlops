@@ -10,12 +10,23 @@ stages:
     - ${split.train_path}
     - ${split.test_path}
 
+  validate:
+    cmd: python -m predictive_maintenance_mlops.validate_data
+    deps:
+    - predictive_maintenance_mlops/validate_data.py
+    - ${split.train_path}
+    - ${split.test_path}
+    metrics:
+    - reports/validation.json:
+        cache: false
+
   train:
     cmd: python -m predictive_maintenance_mlops.modeling.train
     deps:
     - predictive_maintenance_mlops/modeling/train.py
     - predictive_maintenance_mlops/features.py
     - ${split.train_path}
+    - reports/validation.json
     params:
     - train
     - xgboost
@@ -24,12 +35,14 @@ stages:
     metrics:
     - ${train.metrics_path}:
         cache: false
+
   calibrate_threshold:
-    cmd: python predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    cmd: python -m predictive_maintenance_mlops.modeling.calibrate_threshold
     deps:
     - data/processed/train.csv
     - models/model.joblib
     - predictive_maintenance_mlops/modeling/calibrate_threshold.py
+    - predictive_maintenance_mlops/features.py
     params:
     - calibration
     outs:
