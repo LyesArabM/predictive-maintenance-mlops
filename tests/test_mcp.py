@@ -1,6 +1,6 @@
 import asyncio
 
-from mcp import Client
+from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_server import server
 
 
@@ -22,8 +22,9 @@ def test_predict_tool(monkeypatch):
     }
 
     async def run():
-        async with Client(server.mcp) as client:
+        async with create_connected_server_and_client_session(server.mcp) as client:
+            await client.initialize()
             return await client.call_tool("predict_failure", args)
 
-    assert not asyncio.run(run()).is_error
+    assert not asyncio.run(run()).isError
     assert sent == args

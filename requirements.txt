@@ -22,4 +22,3 @@ scalar-fastapi==1.15.0
 uvicorn==0.58.0
 -e .
 mcp>=1.28,<2
-mcp>=1.28,<2

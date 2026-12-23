@@ -2,11 +2,11 @@ import os
 from typing import Annotated, Literal
 
 import httpx
-from mcp.server import MCPServer
+from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
-mcp = MCPServer("predictive-maintenance")
+mcp = FastMCP("predictive-maintenance")
 
 
 def call_api(method: str, path: str, **kwargs) -> dict:
