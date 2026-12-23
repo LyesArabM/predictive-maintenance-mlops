@@ -4,66 +4,99 @@
     <img src="https://img.shields.io/badge/CCDS-Project%20template-328F97?logo=cookiecutter" />
 </a>
 
-An end-to-end MLOps project for predictive maintenance: a reproducible pipeline (DVC, DagsHub, MLflow, Prefect) that trains, calibrates and selects a failure-prediction model on the AI4I 2020 dataset (UCI, S. Matzka, 2020).
+An end-to-end MLOps project for predictive maintenance on the AI4I 2020 dataset (UCI, S. Matzka, 2020): a reproducible training pipeline, a REST API and an MCP server that exposes the model to AI clients. Course project for SE4AI 2026/27, University of Bari Aldo Moro.
 
-> **Synthetic-data notice.** The dataset is synthetic and its failures follow explicit rules, so near-perfect scores prove little about real plants. All numbers below are measured on this dataset only. The data has no time axis, so this is a failure classifier, not an early-warning system.
+> **Synthetic-data notice.** The dataset is synthetic and most failures follow explicit rules, so good scores prove little about real plants. All numbers below are measured on this dataset only. The data has no time axis, so this is a failure classifier, not an early-warning system.
 
-## Reproduce
+## Contents
+
+[Architecture](#architecture) · [Quickstart](#quickstart) · [Reproduce](#reproduce-the-pipeline) · [API](#api) · [MCP server](#mcp-server) · [Quality](#quality-assurance) · [Model](#model-development) · [Results](#test-set-results) · [Limitations](#limitations) · [Roadmap](#roadmap) · [Layout](#project-layout)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Training
+        D[(AI4I 2020<br>DVC / DagsHub)] --> S[split] --> V[validate] --> T[train] --> C[calibrate_threshold]
+        T -. metrics .-> M[(MLflow registry)]
+    end
+    C --> F[model + threshold.json]
+    F --> A[FastAPI service]
+    A --> L[(SQLite prediction log)]
+    Client[AI client] --> P[MCP server] -->|HTTP| A
+```
+
+The MCP server holds no model: it calls the API, so there is a single place where predictions are computed and logged.
+
+| Area | Tools |
+|---|---|
+| Data and pipeline | DVC, DagsHub, Prefect |
+| Modelling | scikit-learn, XGBoost, MLflow |
+| Serving | FastAPI, Scalar, SQLite, MCP Python SDK |
+| Quality | Ruff, Pytest, Great Expectations, GitHub Actions |
+
+## Quickstart
 
 ```bash
 git clone https://github.com/LyesArabM/predictive-maintenance-mlops.git
 cd predictive-maintenance-mlops
 uv venv --python 3.12
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# Linux/macOS:
-source .venv/bin/activate
-uv pip install -r requirements.txt
-
-# DVC remote credentials (DagsHub token, never committed)
-dvc remote modify origin --local auth basic
-dvc remote modify origin --local user <dagshub-username>
-dvc remote modify origin --local password <dagshub-token>
-
-dvc pull
-dvc repro
 ```
 
-To log to MLflow and run the promotion gate, create a `.env` file with
-`MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`,
-then run `python flows/pipeline.py` (it chains `dvc repro` and the promotion gate; the test-set evaluation is excluded on purpose, it is a one-off step).
-
-## Run the API locally
-
-The FastAPI service loads the calibrated model and threshold produced by the
-pipeline. After running `dvc pull` or `dvc repro`, install the pinned project
-dependencies:
+Activate the environment with `.venv\Scripts\Activate.ps1` (Windows PowerShell), `source .venv/Scripts/activate` (Git Bash) or `source .venv/bin/activate` (Linux/macOS). Then:
 
 ```bash
 uv pip install -r requirements.txt
+dvc remote modify origin --local auth basic
+dvc remote modify origin --local user <dagshub-username>
+dvc remote modify origin --local password <dagshub-token>
+dvc pull
+uvicorn api.main:app --reload
 ```
 
-Start the development server from the repository root:
+Open http://127.0.0.1:8000/docs. The DagsHub token stays in `.dvc/config.local`, which is never committed.
+
+## Reproduce the pipeline
+
+```bash
+dvc repro
+```
+
+| Stage | What it does |
+|---|---|
+| `split` | Stratified 80/20 train/test split (seed 42) |
+| `validate` | Great Expectations checks on both splits |
+| `train` | 4 experiments, 5-fold x 3-repeat stratified CV |
+| `calibrate_threshold` | Calibrated final model and cost-based threshold |
+
+Parameters are in `params.yaml`.
+
+To log to MLflow and run the promotion gate, create a `.env` file with `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`, then run:
+
+```bash
+python flows/pipeline.py
+```
+
+The flow chains `dvc repro` and the promotion gate. The test-set evaluation is excluded on purpose: it is a one-off step.
+
+## API
 
 ```bash
 uvicorn api.main:app --reload
 ```
 
-The interactive API reference is powered by Scalar and available at
-`http://127.0.0.1:8000/docs`. Swagger UI and ReDoc are disabled; the reference
-is generated from the OpenAPI contract, including endpoint behavior and model
-field constraints.
+The interactive reference at `http://127.0.0.1:8000/docs` is powered by Scalar. Swagger UI and ReDoc are disabled.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /health` | Confirms the API process is running. |
-| `GET /ready` | Confirms the model and threshold loaded; returns HTTP 503 otherwise. |
-| `POST /v1/predict` | Validates one machine reading and returns its failure probability, threshold flag, risk level, model version, and prediction ID. |
-| `POST /v1/predict/batch` | Scores 1 to 100 readings in one request. |
-| `GET /v1/model/info` | Reports the loaded model version, alias, threshold assumptions, calibration, and training metrics. |
-| `POST /v1/feedback` | Adds an observed 0/1 outcome to a logged prediction. |
+| `GET /health` | Confirms the API process is running |
+| `GET /ready` | Confirms the model and threshold are loaded, otherwise HTTP 503 |
+| `POST /v1/predict` | Scores one reading: probability, flag, risk level, model version, prediction ID |
+| `POST /v1/predict/batch` | Scores 1 to 100 readings |
+| `GET /v1/model/info` | Model version, alias, threshold assumptions, calibration, training metrics |
+| `POST /v1/feedback` | Adds the observed outcome (0 or 1) to a logged prediction |
 
-Example prediction request:
+Example request:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/predict \
@@ -71,23 +104,51 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
   -d '{"type":"L","air_temperature_k":300,"process_temperature_k":310,"rotational_speed_rpm":1500,"torque_nm":40,"tool_wear_min":50}'
 ```
 
-Predictions are logged to `data/predictions.db` by default; this file is local
-and is not committed. The model, threshold, database path, and reported model
-version can be configured with `MODEL_PATH`, `THRESHOLD_PATH`, `PREDICTION_DB`,
-`METRICS_PATH`, `MODEL_VERSION`, and `MODEL_ALIAS`. The API currently has no
-authentication and is intended for local development.
+| Input | Unit | Allowed range |
+|---|---|---|
+| `type` | | L, M, H |
+| `air_temperature_k` | K | 290 to 310 |
+| `process_temperature_k` | K | 300 to 320 |
+| `rotational_speed_rpm` | rpm | 1000 to 3000 |
+| `torque_nm` | Nm | 0 to 100 |
+| `tool_wear_min` | min | 0 to 300 |
 
-Run the API tests with the development dependencies installed:
+Predictions are logged to `data/predictions.db`, which is local and not committed. Configuration variables: `MODEL_PATH`, `THRESHOLD_PATH`, `PREDICTION_DB`, `METRICS_PATH`, `MODEL_VERSION`, `MODEL_ALIAS`.
+
+The API has no authentication and is intended for local development.
+
+## MCP server
+
+| Tool | Purpose |
+|---|---|
+| `predict_failure` | Scores one operating reading (same inputs and units as above) |
+| `get_model_info` | Returns model version, threshold and training metrics |
+
+Start the API first. To explore the tools with the MCP Inspector (requires Node.js):
 
 ```bash
-pytest tests -q
+npx @modelcontextprotocol/inspector python -m mcp_server.server
 ```
 
-## Pipeline
+| Variable | Default |
+|---|---|
+| `API_URL` | `http://127.0.0.1:8000` |
+| `MCP_HOST` | `127.0.0.1` |
+| `MCP_PORT` | `8001` |
 
-`split` (stratified train/test) → `validate` (Great Expectations schema checks on both splits) → `train` (4 experiments, 5-fold × 3-repeat stratified CV) → `calibrate_threshold` (calibrated final model and cost-optimal threshold).
+## Quality assurance
 
-## Model selection (cross-validation on the train set)
+```bash
+uv pip install -r requirements-dev.txt
+ruff check .
+python -m pytest
+```
+
+GitHub Actions runs linting and tests (`.github/workflows/ci.yml`). Data validation runs as the `validate` pipeline stage.
+
+## Model development
+
+### Model selection (cross-validation on the train set)
 
 | Experiment | PR-AUC (mean ± std) |
 |---|---|
@@ -96,11 +157,11 @@ pytest tests -q
 | xgboost_raw | 0.749 ± 0.043 |
 | **xgboost_derived (best)** | **0.864 ± 0.035** |
 
-Derived features add 0.115 PR-AUC for XGBoost (a real effect); for logistic regression the gain is within fold-to-fold noise (about 0.04).
+Derived features (`temp_diff`, `power`, `strain`) add 0.115 PR-AUC for XGBoost. For logistic regression the gain is within fold-to-fold noise (about 0.04).
 
-## Calibration
+### Calibration
 
-XGBoost is trained with `scale_pos_weight`, which inflates its probabilities. I compared no calibration, sigmoid and isotonic with the same repeated stratified CV (train only):
+XGBoost is trained with `scale_pos_weight`, which inflates its probabilities.
 
 | Method | Brier | PR-AUC |
 |---|---|---|
@@ -108,26 +169,26 @@ XGBoost is trained with `scale_pos_weight`, which inflates its probabilities. I 
 | **sigmoid (chosen)** | **0.0093 ± 0.0015** | 0.8734 |
 | isotonic | 0.0092 ± 0.0016 | 0.8710 |
 
-Sigmoid and isotonic are within one standard deviation of each other, so I took sigmoid: simpler, and less prone to overfitting with about 270 positives. PR-AUC differences are inside the noise, so calibration changes the probabilities, not the ranking.
+Sigmoid and isotonic are within one standard deviation of each other, so sigmoid was chosen: it is simpler and less prone to overfitting with about 270 positives.
 
-## Decision threshold
+### Decision threshold
 
-The threshold comes from a cost analysis on out-of-fold train predictions: `cost = ratio × false negatives + false positives`.
+The threshold minimises `ratio x false negatives + false positives` on out-of-fold train predictions.
 
-- **Cost ratio 10 and minimum recall 0.80 are assumptions**, not measured values.
+- The cost ratio of 10 and the minimum recall of 0.80 are **assumptions**.
 - Chosen threshold: **0.21**, with out-of-fold recall 0.845.
-- Sensitivity (ratio → threshold): 2 → 0.43, 5 → 0.29, 10 → 0.21, 20 → 0.04, 50 → 0.01. The threshold is stable for ratios 2 to 10 but drops sharply above 10, so it depends on the cost assumption.
-- Risk levels: high ≥ 0.21, medium from 0.105 to 0.21, low below 0.105.
+- Sensitivity (ratio to threshold): 2 → 0.43, 5 → 0.29, 10 → 0.21, 20 → 0.04, 50 → 0.01. The threshold drops sharply above a ratio of 10.
+- Risk levels: high from 0.21, medium from 0.105 to below 0.21, low below 0.105.
 
-## Promotion gate
+### Promotion gate
 
-A challenger replaces the champion only if its mean cross-validated PR-AUC is higher by at least 0.02 (an assumed margin, about half the fold-to-fold standard deviation). Within that margin it wins only if its Brier score is lower and both runs logged one; otherwise the champion stays. Version 2 (sigmoid-calibrated) was promoted manually once: its PR-AUC gain (+0.01) is inside the margin, but the threshold and risk levels require calibrated probabilities. From now on the gate decides.
+A challenger replaces the champion if its mean cross-validated PR-AUC is higher by at least 0.02 (an assumed margin). Within that margin it wins only if its Brier score is lower and both runs logged one. Version 2 (sigmoid-calibrated) was promoted manually once, because its PR-AUC gain (+0.01) is inside the margin but the threshold and risk levels require calibrated probabilities.
 
 ## Test-set results
 
-The test set was used **once**, after the model, calibration and threshold were frozen (threshold 0.21; the cost ratio of 10 is an assumption). It has 2,000 rows and **68 positives** (3.4 %). Intervals are 95 % bootstrap intervals (1,000 resamples of the test rows).
+The test set was used **once**, after the model, calibration and threshold were frozen. It has 2,000 rows and **68 failures** (3.4%). Intervals are 95% bootstrap intervals (1,000 resamples).
 
-| Metric | Value | 95 % CI |
+| Metric | Value | 95% CI |
 |---|---|---|
 | PR-AUC | 0.864 | 0.789 to 0.927 |
 | Recall | 0.853 | 0.758 to 0.934 |
@@ -135,11 +196,9 @@ The test set was used **once**, after the model, calibration and threshold were 
 | F2 | 0.826 | 0.744 to 0.891 |
 | Brier | 0.0097 | 0.0062 to 0.0135 |
 
-Confusion matrix at threshold 0.21: TN 1,911, FP 21, FN 10, TP 58. These results are consistent with the cross-validation estimates on the train set (PR-AUC 0.87, out-of-fold recall 0.845).
+Confusion matrix at threshold 0.21: TN 1,911, FP 21, FN 10, TP 58.
 
-**Breakdown (descriptive only, few positives per group):**
-
-| Group | Rows | Positives | Recall | Precision |
+| Group | Rows | Failures | Recall | Precision |
 |---|---|---|---|---|
 | Type L | 1,200 | 47 | 0.915 | 0.741 |
 | Type M | 600 | 17 | 0.765 | 0.765 |
@@ -148,69 +207,47 @@ Confusion matrix at threshold 0.21: TN 1,911, FP 21, FN 10, TP 58. These results
 | Wear 100 to 200 min | 885 | 20 | 0.950 | 0.704 |
 | Wear above 200 min | 162 | 28 | 0.679 | 0.731 |
 
-Type H has only 4 positives, so its figures are not interpretable. Nine of the ten missed failures fall in the wear bucket above 200 minutes, where the model is clearly weaker (Brier 0.069).
+These breakdowns are descriptive only. Type H has too few failures to interpret. Nine of the ten missed failures have more than 200 minutes of tool wear, where the model is clearly weaker (Brier 0.069).
 
 ## Limitations
 
-Synthetic data, rule-based failures, 68 test positives (wide confidence intervals), no time axis. The dataset is synthetic, so none of these numbers say how the model would behave on a real plant.
+- Synthetic data with mostly rule-based failures: the numbers do not show how the model would behave in a real plant.
+- Only 68 test failures, so confidence intervals are wide.
+- No time axis or machine history, so no forecasting.
+- Weaker performance on heavily worn tools.
 
-## Project Organization
+## Documentation
+
+- [Model Card](docs/model_card.md)
+- [Dataset Card](docs/dataset_card.md)
+
+The dataset is licensed under [CC BY 4.0](https://doi.org/10.24432/C5HS5C).
+
+## Roadmap
+
+- [x] Reproducible pipeline
+- [x] Quality checks and CI
+- [x] API, MCP server and cards
+- [ ] Docker, Compose and deployment on AWS
+- [ ] Monitoring, drift detection and retraining
+
+## Project layout
 
 ```
-├── LICENSE            <- Open-source license if one is chosen
-├── Makefile           <- Makefile with convenience commands like `make data` or `make train`
-├── README.md          <- The top-level README for developers using this project.
-├── data
-│   ├── external       <- Data from third party sources.
-│   ├── interim        <- Intermediate data that has been transformed.
-│   ├── processed      <- The final, canonical data sets for modeling.
-│   └── raw            <- The original, immutable data dump.
-│
-├── docs               <- A default mkdocs project; see www.mkdocs.org for details
-│
-├── dvc.yaml           <- DVC pipeline: split, validate, train, calibrate_threshold
-├── params.yaml        <- Parameters (split, training, XGBoost, calibration, promotion gate)
-│
-├── flows
-│   └── pipeline.py    <- Prefect flow: dvc repro + promotion gate
-│
-├── mcp_server         <- MCP server exposing the model (planned)
-│
-├── models             <- Trained and serialized models
-│
-├── notebooks          <- Jupyter notebooks. Naming convention is a number (for ordering),
-│                         the creator's initials, and a short `-` delimited description, e.g.
-│                         `1.0-jqp-initial-data-exploration`.
-│
-├── pyproject.toml     <- Project configuration file with package metadata for 
-│                         predictive_maintenance_mlops and configuration for tools like ruff
-│
-├── references         <- Data dictionaries, manuals, and all other explanatory materials.
-│
-├── reports            <- Metrics (JSON) and figures produced by the pipeline
-│   └── figures        <- Generated graphics and figures to be used in reporting
-│
-├── requirements.txt   <- Pinned dependencies for reproducing the environment
-│
-└── predictive_maintenance_mlops   <- Source code for use in this project.
-    │
-    ├── __init__.py             <- Makes predictive_maintenance_mlops a Python module
-    │
-    ├── config.py               <- Store useful variables and configuration
-    │
-    ├── dataset.py              <- Scripts to download or generate data
-    │
-    ├── features.py             <- Code to create features for modeling
-    │
-    ├── modeling                
-    │   ├── __init__.py 
-    │   ├── train.py               <- Train the four experiments, log to MLflow
-    │   ├── calibrate.py           <- Compare none / sigmoid / isotonic calibration
-    │   ├── calibrate_threshold.py <- Cost-optimal threshold and calibrated final model
-    │   ├── register_final.py      <- Register the calibrated model in the MLflow registry
-    │   ├── promote.py             <- Promotion gate (champion / challenger)
-    │   ├── evaluate_test.py       <- One-off final evaluation on the test set
-    │   └── predict.py             <- Code to run model inference with trained models (template)
-    │
-    └── plots.py                <- Code to create visualizations
+├── api                 <- FastAPI service
+├── data                <- Raw and processed data (tracked with DVC)
+├── docs                <- Documentation and cards
+├── flows/pipeline.py   <- Prefect flow: dvc repro + promotion gate
+├── mcp_server          <- MCP server exposing the model
+├── models              <- Trained models
+├── notebooks           <- Exploration notebooks
+├── references          <- Reference material
+├── reports             <- Metrics and figures
+├── tests               <- Pytest suite
+├── predictive_maintenance_mlops
+│   ├── features.py     <- Feature engineering
+│   └── modeling        <- Training, calibration, threshold, registry, promotion, evaluation
+├── dvc.yaml            <- Pipeline stages
+├── params.yaml         <- Pipeline parameters
+└── requirements.txt    <- Pinned dependencies
 ```
