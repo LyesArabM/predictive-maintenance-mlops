@@ -6,7 +6,15 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
-mcp = FastMCP("predictive-maintenance")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")
+MCP_PORT = int(os.getenv("MCP_PORT", "8001"))
+
+mcp = FastMCP(
+    "predictive-maintenance",
+    host=MCP_HOST,
+    port=MCP_PORT,
+    stateless_http=True,
+)
 
 
 def call_api(method: str, path: str, **kwargs) -> dict:
@@ -38,4 +46,4 @@ def get_model_info() -> dict:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run(transport="streamable-http")
