@@ -1,9 +1,8 @@
 import json
 
-import pytest
-from fastapi.testclient import TestClient
-
 from api.main import DEFAULT_MODEL, DEFAULT_THRESHOLD, create_app
+from fastapi.testclient import TestClient
+import pytest
 
 
 # Liveness must work even when the model files do not exist.

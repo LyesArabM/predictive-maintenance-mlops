@@ -1,17 +1,16 @@
-import pytest
-from pydantic import ValidationError
-
 from api.schemas import MODEL_COLUMNS, Reading
+from pydantic import ValidationError
+import pytest
 
 # A valid reading, used as the base of every test.
-OK = dict(
-    type="M",
-    air_temperature_k=300,
-    process_temperature_k=310.5,
-    rotational_speed_rpm=1500,
-    torque_nm=40,
-    tool_wear_min=50,
-)
+OK = {
+    "type": "M",
+    "air_temperature_k": 300,
+    "process_temperature_k": 310.5,
+    "rotational_speed_rpm": 1500,
+    "torque_nm": 40,
+    "tool_wear_min": 50,
+}
 
 
 def test_valid_reading():

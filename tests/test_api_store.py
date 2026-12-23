@@ -1,11 +1,10 @@
 import sqlite3
 
-import pytest
-from fastapi.testclient import TestClient
-
 from api import store
 from api.main import DEFAULT_MODEL, DEFAULT_THRESHOLD, create_app
 from api.schemas import Prediction, Reading
+from fastapi.testclient import TestClient
+import pytest
 
 NORMAL = {
     "type": "M",
