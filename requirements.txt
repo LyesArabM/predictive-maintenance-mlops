@@ -14,5 +14,10 @@ skops==0.16.0
 tqdm==4.70.1
 typer==0.29.3
 xgboost==3.4.1
--e .
 great-expectations==1.25.0
+fastapi==0.165.2
+httpx==0.29.0
+pydantic==2.14.4
+scalar-fastapi==1.15.0
+uvicorn==0.58.0
+-e .
