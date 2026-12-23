@@ -156,7 +156,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-
+start-commands.txt
 # Spyder project settings
 .spyderproject
 .spyproject
