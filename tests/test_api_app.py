@@ -14,6 +14,26 @@ def test_health_needs_no_model(tmp_path):
     assert response.json() == {"status": "ok"}
 
 
+def test_docs_use_scalar_and_show_the_openapi_contract(tmp_path):
+    app = create_app(
+        tmp_path / "missing.joblib",
+        tmp_path / "missing.json",
+        metrics_path=tmp_path / "missing-metrics.json",
+    )
+    with TestClient(app) as client:
+        docs = client.get("/docs")
+        redoc = client.get("/redoc")
+        openapi = client.get("/openapi.json").json()
+
+    assert docs.status_code == 200
+    assert "scalar" in docs.text.lower()
+    assert "swagger-ui" not in docs.text.lower()
+    assert redoc.status_code == 404
+    assert "current threshold of 0.21" in openapi["info"]["description"]
+    assert "1 to 100" in openapi["paths"]["/v1/predict/batch"]["post"]["description"]
+    assert "/v1/feedback" in openapi["paths"]
+
+
 # Readiness must be 503 when the model cannot be loaded.
 def test_ready_is_503_when_model_is_missing(tmp_path):
     app = create_app(tmp_path / "missing.joblib", tmp_path / "missing.json")
