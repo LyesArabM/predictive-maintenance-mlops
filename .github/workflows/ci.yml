@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: ["feat/**", "dev", "main"]
+    branches: ["feat/**", "docs/**", "dev", "main"]
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
