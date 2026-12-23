@@ -14,4 +14,8 @@ skops
 dvc
 prefect
 great-expectations
+fastapi
+uvicorn
+httpx
+pydantic
 -e .

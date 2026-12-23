@@ -33,17 +33,17 @@ To log to MLflow and run the promotion gate, create a `.env` file with
 `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`,
 then run `python flows/pipeline.py` (it chains `dvc repro` and the promotion gate; the test-set evaluation is excluded on purpose, it is a one-off step).
 
-## Prediction API
+## Run the API locally
 
 The FastAPI service loads the calibrated model and threshold produced by the
-pipeline. After running `dvc pull` or `dvc repro`, install the API dependencies
-in the project environment:
+pipeline. After running `dvc pull` or `dvc repro`, install the pinned project
+dependencies:
 
 ```bash
-uv pip install fastapi "uvicorn[standard]" httpx
+uv pip install -r requirements.txt
 ```
 
-Start the local development server from the repository root:
+Start the development server from the repository root:
 
 ```bash
 uvicorn api.main:app --reload
@@ -57,8 +57,11 @@ The interactive API documentation is available at
 | `GET /health` | Confirms the API process is running. |
 | `GET /ready` | Confirms the model and threshold loaded; returns HTTP 503 otherwise. |
 | `POST /v1/predict` | Validates one machine reading and returns its failure probability, threshold flag, risk level, model version, and prediction ID. |
+| `POST /v1/predict/batch` | Scores 1 to 100 readings in one request. |
+| `GET /v1/model/info` | Reports the loaded model version, alias, threshold assumptions, calibration, and training metrics. |
+| `POST /v1/feedback` | Adds an observed 0/1 outcome to a logged prediction. |
 
-Example request:
+Example prediction request:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/predict \
@@ -69,13 +72,13 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
 Predictions are logged to `data/predictions.db` by default; this file is local
 and is not committed. The model, threshold, database path, and reported model
 version can be configured with `MODEL_PATH`, `THRESHOLD_PATH`, `PREDICTION_DB`,
-and `MODEL_VERSION`, respectively. The API currently has no authentication and
-is intended for local development.
+`METRICS_PATH`, `MODEL_VERSION`, and `MODEL_ALIAS`. The API currently has no
+authentication and is intended for local development.
 
 Run the API tests with the development dependencies installed:
 
 ```bash
-pytest api/tests -q
+pytest tests -q
 ```
 
 ## Pipeline

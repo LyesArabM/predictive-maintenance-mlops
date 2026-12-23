@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+MAX_BATCH = 100
+
 # API field name -> column name that the trained pipeline expects.
 MODEL_COLUMNS = {
     "type": "Type",
@@ -41,3 +43,36 @@ class Prediction(BaseModel):
     risk_level: Literal["low", "medium", "high"]
     threshold: float
     model_version: str
+
+
+# Body of /v1/predict/batch: between 1 and MAX_BATCH readings.
+class BatchRequest(BaseModel):
+    readings: list[Reading] = Field(min_length=1, max_length=MAX_BATCH)
+
+
+class BatchResponse(BaseModel):
+    predictions: list[Prediction]
+
+
+# Body of /v1/feedback: the observed outcome of an earlier prediction.
+class Feedback(BaseModel):
+    prediction_id: str
+    label: int = Field(ge=0, le=1, description="Observed outcome: 1 = failed, 0 = did not fail")
+
+
+class FeedbackResult(BaseModel):
+    prediction_id: str
+    label: int
+
+
+# The cost ratio and recall target are assumptions, not measured values.
+class ModelInfo(BaseModel):
+    model_version: str
+    alias: str
+    threshold: float
+    cost_ratio: float | None = None
+    recall_target: float | None = None
+    calibration: str | None = None
+    training_metrics: dict | None = Field(
+        default=None, description="Cross-validation scores on the training set only"
+    )
