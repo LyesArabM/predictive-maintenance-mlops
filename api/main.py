@@ -10,6 +10,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from scalar_fastapi import add_scalar_reference
 
 from api import store
 from api.schemas import (
@@ -33,6 +34,47 @@ DEFAULT_THRESHOLD = ROOT / "reports" / "threshold.json"
 DEFAULT_DB = ROOT / "data" / "predictions.db"
 # Cross-validation scores written by the training stage.
 DEFAULT_METRICS = ROOT / "reports" / "metrics.json"
+
+API_DESCRIPTION = """
+Predictive-maintenance inference API. This OpenAPI description is the contract
+rendered by Scalar at `/docs`.
+
+## Reading
+
+Each reading has six raw inputs: `type` (`L`, `M`, or `H`), `air_temperature_k`
+(290–310 K), `process_temperature_k` (300–320 K), `rotational_speed_rpm`
+(1000–3000 rpm), `torque_nm` (0–100 Nm), and `tool_wear_min` (0–300 minutes).
+Temperature difference, power, and strain are derived inside the saved model
+pipeline and must not be sent by clients.
+
+## Prediction
+
+`failure_probability` is between 0 and 1. `flagged` is true at or above the
+loaded threshold. `risk_level` is `high` at or above the threshold, `medium`
+from half the threshold to below it, and `low` below half the threshold.
+
+## Batch prediction
+
+Send `{"readings": [...]}` with 1 to 100 valid readings. Predictions are
+returned in the same order, with a unique ID per reading; each is logged
+separately. Empty batches, oversized batches, and invalid readings return 422.
+
+## Model information
+
+`/v1/model/info` reports the loaded model version and alias, threshold,
+calibration, and training-only cross-validation metrics when available. The
+current threshold of 0.21 reflects assumptions of cost ratio 10 and recall
+target 0.80; those are not measured operational requirements.
+`MODEL_VERSION` and `MODEL_ALIAS` default to `local`.
+
+## Feedback
+
+Send `{"prediction_id": "...", "label": 0}` or a label of 1 for an existing
+prediction. Label 1 means the machine failed; label 0 means it did not fail.
+Unknown prediction IDs return 404.
+
+The API has no authentication and is intended for local development.
+"""
 
 
 # high at or above the threshold, medium from half the threshold, low below.
@@ -128,16 +170,36 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
     app = FastAPI(
         title="Predictive maintenance API",
         version="0.1.0",
+        description=API_DESCRIPTION,
         lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_tags=[
+            {"name": "System", "description": "Liveness and readiness checks."},
+            {"name": "Predictions", "description": "Single and batch model inference."},
+            {"name": "Model", "description": "Metadata for the model currently served."},
+            {"name": "Feedback", "description": "Observed outcomes for logged predictions."},
+        ],
     )
 
     # Liveness: no dependency, always 200 while the process runs.
-    @app.get("/health")
+    @app.get(
+        "/health",
+        tags=["System"],
+        summary="Check that the API process is alive",
+        description="Returns 200 while the process is running; does not depend on model files.",
+    )
     def health():
         return {"status": "ok"}
 
     # Readiness: 200 only when the model and the threshold are loaded.
-    @app.get("/ready")
+    @app.get(
+        "/ready",
+        tags=["System"],
+        summary="Check model readiness",
+        description="Returns the loaded model version and threshold, or 503 if the model is unavailable.",
+        responses={503: {"description": "Model or threshold is unavailable"}},
+    )
     def ready():
         if app.state.model is None:
             raise HTTPException(status_code=503, detail="model not loaded")
@@ -148,7 +210,14 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
         }
 
     # One reading in, one prediction out. Plain def: inference is CPU-bound.
-    @app.post("/v1/predict", response_model=Prediction)
+    @app.post(
+        "/v1/predict",
+        response_model=Prediction,
+        tags=["Predictions"],
+        summary="Predict failure risk for one reading",
+        description="Validates one reading, scores it, and logs the prediction.",
+        responses={503: {"description": "Model is unavailable"}},
+    )
     def predict(reading: Reading):
         if app.state.model is None:
             raise HTTPException(status_code=503, detail="model not loaded")
@@ -159,7 +228,17 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
         return prediction
 
     # A list of readings in, one prediction per reading out. The size cap is in the schema.
-    @app.post("/v1/predict/batch", response_model=BatchResponse)
+    @app.post(
+        "/v1/predict/batch",
+        response_model=BatchResponse,
+        tags=["Predictions"],
+        summary="Predict failure risk for a batch",
+        description=(
+            "Accepts 1 to 100 readings and returns one prediction per reading in request order. "
+            "Each prediction is logged separately."
+        ),
+        responses={503: {"description": "Model is unavailable"}},
+    )
     def predict_batch(request: BatchRequest):
         if app.state.model is None:
             raise HTTPException(status_code=503, detail="model not loaded")
@@ -170,7 +249,17 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
         return BatchResponse(predictions=predictions)
 
     # What is being served: version, alias, threshold and the assumptions behind it.
-    @app.get("/v1/model/info", response_model=ModelInfo)
+    @app.get(
+        "/v1/model/info",
+        response_model=ModelInfo,
+        tags=["Model"],
+        summary="Describe the model currently served",
+        description=(
+            "Returns model version and alias, threshold assumptions, calibration, "
+            "and training-only cross-validation metrics when available."
+        ),
+        responses={503: {"description": "Model is unavailable"}},
+    )
     def model_info():
         if app.state.model is None:
             raise HTTPException(status_code=503, detail="model not loaded")
@@ -186,7 +275,20 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
         )
 
     # Attach the observed outcome to an earlier prediction for outcome monitoring.
-    @app.post("/v1/feedback", response_model=FeedbackResult)
+    @app.post(
+        "/v1/feedback",
+        response_model=FeedbackResult,
+        tags=["Feedback"],
+        summary="Attach an observed outcome to a prediction",
+        description=(
+            "Submit label 1 if the machine failed, or 0 if it did not. The prediction ID "
+            "must refer to an existing logged prediction."
+        ),
+        responses={
+            404: {"description": "Prediction ID is unknown"},
+            503: {"description": "Prediction log is unavailable"},
+        },
+    )
     def feedback(item: Feedback):
         try:
             found = store.set_label(app.state.db_path, item.prediction_id, item.label)
@@ -197,6 +299,7 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
             raise HTTPException(status_code=404, detail="unknown prediction_id")
         return FeedbackResult(prediction_id=item.prediction_id, label=item.label)
 
+    add_scalar_reference(app, route="/docs")
     return app
 
 

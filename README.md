@@ -49,8 +49,10 @@ Start the development server from the repository root:
 uvicorn api.main:app --reload
 ```
 
-The interactive API documentation is available at
-`http://127.0.0.1:8000/docs`.
+The interactive API reference is powered by Scalar and available at
+`http://127.0.0.1:8000/docs`. Swagger UI and ReDoc are disabled; the reference
+is generated from the OpenAPI contract, including endpoint behavior and model
+field constraints.
 
 | Endpoint | Purpose |
 |---|---|
