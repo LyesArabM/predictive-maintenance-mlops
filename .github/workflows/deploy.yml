@@ -1,0 +1,38 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main, feat/docker-ci]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/lyesarabm/pm-api
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Pull model from DagsHub
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install "dvc==3.67.1"
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user LyesArabM
+          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
+          dvc pull train calibrate_threshold
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push
+        run: |
+          docker build -t "$IMAGE:${{ github.sha }}" .
+          docker push "$IMAGE:${{ github.sha }}"
