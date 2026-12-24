@@ -1,0 +1,25 @@
+services:
+  api:
+    build: .
+    image: pm-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - predictions:/app/data
+
+  mcp:
+    image: pm-api
+    command: ["python", "-m", "mcp_server.server"]
+    environment:
+      API_URL: http://api:8000
+      MCP_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+volumes:
+  predictions:
