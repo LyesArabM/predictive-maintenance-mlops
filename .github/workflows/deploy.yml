@@ -36,3 +36,11 @@ jobs:
         run: |
           docker build -t "$IMAGE:${{ github.sha }}" .
           docker push "$IMAGE:${{ github.sha }}"
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy-ec2.yml
+    with:
+      image_tag: ${{ github.sha }}
+    secrets: inherit

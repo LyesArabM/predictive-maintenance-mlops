@@ -1,23 +1,28 @@
 services:
   api:
-    image: ghcr.io/lyesarabm/maint-api:v1
+    image: ghcr.io/lyesarabm/pm-api:${IMAGE_TAG:?Set IMAGE_TAG to a commit SHA}
     restart: unless-stopped
+    environment:
+      MODEL_VERSION: ${IMAGE_TAG:?Set IMAGE_TAG to a commit SHA}
     ports:
       - "8000:8000"
     volumes:
       - api_data:/app/data
 
   mcp:
-    image: ghcr.io/lyesarabm/maint-api:v1
+    image: ghcr.io/lyesarabm/pm-api:${IMAGE_TAG:?Set IMAGE_TAG to a commit SHA}
     restart: unless-stopped
     command: ["python", "-m", "mcp_server.server"]
     environment:
       API_URL: http://api:8000
-      MCP_TRANSPORT: streamable-http
+      MCP_HOST: 0.0.0.0
     ports:
       - "127.0.0.1:8001:8001"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
 
   prometheus:
     image: prom/prometheus:v2.55.1

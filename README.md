@@ -146,6 +146,25 @@ python -m pytest
 
 GitHub Actions runs linting and tests (`.github/workflows/ci.yml`). Data validation runs as the `validate` pipeline stage.
 
+## Deployment and rollback
+
+Pushes to `main` trigger `.github/workflows/deploy.yml`:
+
+1. Pulls the model artifacts from DagsHub (`dvc pull train calibrate_threshold`).
+2. Builds and pushes `ghcr.io/lyesarabm/pm-api:<commit-sha>` to GHCR.
+3. Calls `.github/workflows/deploy-ec2.yml` to copy `deploy/` to `~/app` on EC2, set `IMAGE_TAG=<commit-sha>`, run `docker compose -f docker-compose.prod.yml pull api mcp` and `up -d api mcp`.
+4. Runs smoke tests against `/health`, `/ready` (asserting `model_version == <commit-sha>`), `/v1/predict` (overstrain sanity case expects `flagged: true`), and the MCP `get_model_info` tool over `streamable-http` inside EC2 (port `8001` stays bound to `127.0.0.1`).
+
+Required GitHub Actions secrets: `DAGSHUB_TOKEN`, `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`.
+
+### Rollback
+
+1. Open GitHub → **Actions** → **Rollback** → **Run workflow**.
+2. Enter a previous commit SHA tag from **Packages** (`pm-api`).
+3. Wait for the deploy and smoke-test job to turn green.
+
+HTTPS with a domain and reverse proxy is not configured; the demo uses HTTP on port `8000`.
+
 ## Model development
 
 ### Model selection (cross-validation on the train set)
