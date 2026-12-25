@@ -1,0 +1,49 @@
+services:
+  api:
+    image: ghcr.io/lyesarabm/maint-api:v1
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - api_data:/app/data
+
+  mcp:
+    image: ghcr.io/lyesarabm/maint-api:v1
+    restart: unless-stopped
+    command: ["python", "-m", "mcp_server.server"]
+    environment:
+      API_URL: http://api:8000
+      MCP_TRANSPORT: streamable-http
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      - api
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  api_data:
+  prometheus_data:
+  grafana_data:
