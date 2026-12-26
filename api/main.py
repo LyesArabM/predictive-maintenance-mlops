@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from scalar_fastapi import add_scalar_reference
 
-from api import metrics, store
+from api import metrics, monitoring, store
 from api.schemas import (
     MODEL_COLUMNS,
     BatchRequest,
@@ -35,6 +35,12 @@ DEFAULT_THRESHOLD = ROOT / "reports" / "threshold.json"
 DEFAULT_DB = ROOT / "data" / "predictions.db"
 # Cross-validation scores written by the training stage.
 DEFAULT_METRICS = ROOT / "reports" / "metrics.json"
+# Numeric-only reference sample for online KS drift detection.
+DEFAULT_REFERENCE = ROOT / "reports" / "reference_sample.csv"
+DRIFT_WINDOW = int(os.getenv("DRIFT_WINDOW", "200"))
+DRIFT_MIN_SAMPLES = int(os.getenv("DRIFT_MIN_SAMPLES", "50"))
+DRIFT_CHECK_EVERY = int(os.getenv("DRIFT_CHECK_EVERY", "10"))
+RECALL_WINDOW = int(os.getenv("RECALL_WINDOW", "200"))
 
 API_DESCRIPTION = """
 Predictive-maintenance inference API. This OpenAPI description is the contract
@@ -118,22 +124,58 @@ def score_readings(app: FastAPI, readings: list[Reading]) -> list[Prediction]:
     return results
 
 
+def refresh_recall_gauge(app: FastAPI) -> None:
+    try:
+        stats = monitoring.compute_rolling_recall(app.state.db_path, window=RECALL_WINDOW)
+        if stats["recall"] is not None:
+            metrics.ROLLING_RECALL.set(stats["recall"])
+    except Exception:
+        logger.exception("could not refresh rolling_recall gauge")
+
+
+def refresh_drift_gauge(app: FastAPI) -> None:
+    if app.state.reference is None:
+        return
+    try:
+        recent = monitoring.load_recent_matrix(app.state.db_path, window=DRIFT_WINDOW)
+        if len(recent) < DRIFT_MIN_SAMPLES:
+            metrics.DRIFT_DETECTED.set(0)
+            return
+        result = monitoring.compute_ks_drift(
+            app.state.reference, recent, app.state.reference_features
+        )
+        metrics.DRIFT_DETECTED.set(result["is_drift"])
+    except Exception:
+        logger.exception("could not refresh drift_detected gauge")
+
+
 # Write the prediction log. A failure here must never break a prediction,
 # so the error is logged and the response still goes out.
 def record(app: FastAPI, readings, predictions, latency_ms: float) -> None:
     try:
         per_reading = latency_ms / len(readings)
         store.log_predictions(app.state.db_path, readings, predictions, per_reading)
+        app.state.predictions_since_drift_check += len(readings)
+        if app.state.predictions_since_drift_check >= DRIFT_CHECK_EVERY:
+            app.state.predictions_since_drift_check = 0
+            refresh_drift_gauge(app)
     except Exception:
         logger.exception("could not write the prediction log")
 
 
-def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=None) -> FastAPI:
+def create_app(
+    model_path=None,
+    threshold_path=None,
+    db_path=None,
+    metrics_path=None,
+    reference_path=None,
+) -> FastAPI:
     # Paths can come from arguments (tests) or environment variables (Docker, EC2).
     model_path = Path(model_path or os.getenv("MODEL_PATH", DEFAULT_MODEL))
     threshold_path = Path(threshold_path or os.getenv("THRESHOLD_PATH", DEFAULT_THRESHOLD))
     db_path = Path(db_path or os.getenv("PREDICTION_DB", DEFAULT_DB))
     metrics_path = Path(metrics_path or os.getenv("METRICS_PATH", DEFAULT_METRICS))
+    reference_path = Path(reference_path or os.getenv("REFERENCE_PATH", DEFAULT_REFERENCE))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -147,10 +189,22 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
         app.state.threshold_config = {}
         app.state.metrics = None
         app.state.db_path = db_path
+        app.state.reference = None
+        app.state.reference_features = []
+        app.state.predictions_since_drift_check = 0
         try:
             store.init_db(db_path)
         except Exception:
             logger.exception("could not create the prediction log")
+        try:
+            ref, ref_cols = monitoring.load_reference_matrix(reference_path)
+            app.state.reference = ref
+            app.state.reference_features = ref_cols
+            logger.info("reference sample loaded from %s (%d rows)", reference_path, len(ref))
+        except Exception as exc:
+            logger.warning("drift reference sample not available at %s: %s", reference_path, exc)
+        refresh_recall_gauge(app)
+        refresh_drift_gauge(app)
         try:
             app.state.model = joblib.load(model_path)
             config = json.loads(threshold_path.read_text())
@@ -330,6 +384,7 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
             raise HTTPException(status_code=503, detail="prediction log unavailable") from None
         if not found:
             raise HTTPException(status_code=404, detail="unknown prediction_id")
+        refresh_recall_gauge(app)
         return FeedbackResult(prediction_id=item.prediction_id, label=item.label)
 
     add_scalar_reference(app, route="/docs")

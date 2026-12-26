@@ -165,6 +165,24 @@ Required GitHub Actions secrets: `DAGSHUB_TOKEN`, `EC2_HOST`, `EC2_USER`, `EC2_S
 
 HTTPS with a domain and reverse proxy is not configured; the demo uses HTTP on port `8000`.
 
+## Monitoring and retraining
+
+The monitoring stack runs locally with `docker compose -f docker-compose.yml up -d --build` (and on EC2 with `--profile monitoring` in `deploy/docker-compose.prod.yml`, keeping Prometheus port `9090` unpublished).
+
+- **Prometheus metrics (`GET /metrics`)**: `http_requests_total`, `http_request_duration_seconds`, `predictions_total{risk_level}`, `prediction_probability`, `drift_detected` (0/1), and `rolling_recall`.
+- **Grafana (`http://127.0.0.1:3000`)**: auto-provisions the Prometheus datasource, the 7-panel dashboard (`deploy/grafana/dashboards/pm-dashboard.json`), and 4 alert rules (`deploy/grafana/provisioning/alerting/alerts.yml`: 5xx > 2%, p95 latency > 250 ms, drift == 1, rolling recall < 0.80). Configure `GF_SMTP_*` environment variables on EC2 to enable email delivery.
+- **Load testing (Locust)**:
+  ```bash
+  locust -f monitoring/locustfile.py --host http://127.0.0.1:8000 --headless -u 50 -r 5 -t 5m --html reports/locust_report.html
+  ```
+- **Traffic simulator & feedback** *(drift is **injected** synthetically on tool wear, torque, and air temperature — not observed in a real plant)*:
+  ```bash
+  python monitoring/traffic_simulator.py --count 100 --rate 10 --feedback
+  python monitoring/traffic_simulator.py --count 100 --rate 10 --drift
+  ```
+- **Drift check (`monitoring/check_drift.py`)**: compares `data/processed/train.csv` against the last `N` rows of `data/predictions.db` using `alibi_detect.cd.KSDrift` when installed (otherwise the equivalent `scipy.stats.ks_2samp` + Bonferroni test in `api/monitoring.py`). The API also updates `drift_detected` online against `reports/reference_sample.csv` and updates `rolling_recall` on every `/v1/feedback` call.
+- **Retraining flow (`flows/retrain.py`)**: checks drift and, when drift is flagged (or `--force` is passed), runs `dvc repro` and the promotion gate. Test-set evaluation stays excluded.
+
 ## Model development
 
 ### Model selection (cross-validation on the train set)
@@ -247,8 +265,8 @@ The dataset is licensed under [CC BY 4.0](https://doi.org/10.24432/C5HS5C).
 - [x] Reproducible pipeline
 - [x] Quality checks and CI
 - [x] API, MCP server and cards
-- [ ] Docker, Compose and deployment on AWS
-- [ ] Monitoring, drift detection and retraining
+- [x] Docker, Compose and deployment on AWS
+- [x] Monitoring, drift detection and retraining
 
 ## Project layout
 

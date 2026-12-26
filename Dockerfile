@@ -16,7 +16,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY api ./api
 COPY mcp_server ./mcp_server
 COPY models/final_model.joblib ./models/
-COPY reports/threshold.json reports/metrics.json ./reports/
+COPY reports/threshold.json reports/metrics.json reports/reference_sample.csv ./reports/
 RUN mkdir data && chown app:app data
 USER app
 EXPOSE 8000 8001
