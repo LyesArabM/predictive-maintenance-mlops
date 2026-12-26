@@ -9,10 +9,11 @@ from pathlib import Path
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from scalar_fastapi import add_scalar_reference
 
-from api import store
+from api import metrics, store
 from api.schemas import (
     MODEL_COLUMNS,
     BatchRequest,
@@ -101,12 +102,15 @@ def score_readings(app: FastAPI, readings: list[Reading]) -> list[Prediction]:
     for p in probabilities:
         # Clip against tiny floating point errors, the schema requires [0, 1].
         p = min(max(float(p), 0.0), 1.0)
+        level = risk_level(p, threshold)
+        metrics.PREDICTIONS_TOTAL.labels(risk_level=level).inc()
+        metrics.PREDICTION_PROBABILITY.observe(p)
         results.append(
             Prediction(
                 prediction_id=str(uuid.uuid4()),
                 failure_probability=p,
                 flagged=p >= threshold,
-                risk_level=risk_level(p, threshold),
+                risk_level=level,
                 threshold=threshold,
                 model_version=app.state.model_version,
             )
@@ -181,6 +185,35 @@ def create_app(model_path=None, threshold_path=None, db_path=None, metrics_path=
             {"name": "Feedback", "description": "Observed outcomes for logged predictions."},
         ],
     )
+
+    @app.middleware("http")
+    async def record_http_metrics(request: Request, call_next):
+        if request.url.path == "/metrics":
+            return await call_next(request)
+        start = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            route = request.scope.get("route")
+            path = route.path if route is not None else "unmatched"
+            duration = time.perf_counter() - start
+            metrics.REQUESTS_TOTAL.labels(
+                method=request.method,
+                path=path,
+                status=str(status_code),
+            ).inc()
+            metrics.REQUEST_LATENCY_SECONDS.labels(
+                method=request.method,
+                path=path,
+            ).observe(duration)
+
+    # Prometheus scrape endpoint. Never expose this port/path publicly in EC2 SG.
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus_metrics():
+        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     # Liveness: no dependency, always 200 while the process runs.
     @app.get(
