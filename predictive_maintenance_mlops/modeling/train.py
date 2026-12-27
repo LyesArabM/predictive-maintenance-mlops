@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 
 import joblib
 import pandas as pd
@@ -83,6 +84,11 @@ def log_to_mlflow(experiments, results, best_name, best_pipeline, params, column
     import mlflow
     import mlflow.sklearn
     from mlflow.tracking import MlflowClient
+
+    # New MLflow releases print Unicode status messages. Reconfigure Windows
+    # console streams so they cannot break a reproducible pipeline run.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     mlflow.set_experiment("ai4i-failure")
     for exp in experiments:

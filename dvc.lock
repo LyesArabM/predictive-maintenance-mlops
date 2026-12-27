@@ -41,8 +41,8 @@ stages:
       size: 920
     - path: predictive_maintenance_mlops/modeling/train.py
       hash: md5
-      md5: 0697b2e71cab55a363457a22bfee0c2b
-      size: 6215
+      md5: 2d34cab482deb6a68692615e964250d1
+      size: 6492
     - path: reports/validation.json
       hash: md5
       md5: 1753636619fff7532d4967ac3c849d45
@@ -110,7 +110,7 @@ stages:
     outs:
     - path: models/final_model.joblib
       hash: md5
-      md5: b7af0c4486d4cb4d69c826f9be77ef4e
+      md5: 73bec2877f81cdcba7dec757efd2af0f
       size: 1363792
     - path: reports/figures/threshold_sensitivity.png
       hash: md5
