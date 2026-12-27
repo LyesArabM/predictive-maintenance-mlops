@@ -17,6 +17,7 @@ jobs:
       EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
       IMAGE_TAG: ${{ inputs.image_tag }}
       APP_DIR: ~/app
+      SG_ID: sg-0dee01ea5ef07ebce
     steps:
       - uses: actions/checkout@v5
 
@@ -30,6 +31,20 @@ jobs:
             echo "Invalid image_tag format"
             exit 1
           fi
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Open ports for this runner
+        run: |
+          IP=$(curl -fsS https://checkip.amazonaws.com)
+          echo "RUNNER_IP=$IP" >> "$GITHUB_ENV"
+          for PORT in 22 8000; do
+            aws ec2 authorize-security-group-ingress --group-id "$SG_ID" \
+              --protocol tcp --port "$PORT" --cidr "$IP/32"
+          done
 
       - name: Configure SSH
         run: |
@@ -174,3 +189,11 @@ jobs:
       - name: Remove SSH key
         if: always()
         run: rm -f ~/.ssh/id_ec2
+
+      - name: Close ports
+        if: always() && env.RUNNER_IP != ''
+        run: |
+          for PORT in 22 8000; do
+            aws ec2 revoke-security-group-ingress --group-id "$SG_ID" \
+              --protocol tcp --port "$PORT" --cidr "$RUNNER_IP/32" || true
+          done
