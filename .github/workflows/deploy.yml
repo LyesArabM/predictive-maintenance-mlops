@@ -23,11 +23,16 @@ jobs:
         env:
           DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
         run: |
-          pip install "dvc==3.67.1"
-          dvc remote modify origin --local auth basic
-          dvc remote modify origin --local user LyesArabM
-          dvc remote modify origin --local password "$DAGSHUB_TOKEN"
-          dvc pull train calibrate_threshold
+          if [ -z "$DAGSHUB_TOKEN" ]; then
+            echo "::error::Repository secret DAGSHUB_TOKEN is empty or unavailable."
+            exit 1
+          fi
+          pip install "dvc[s3]==3.67.1"
+          dvc remote add --local dagshub-ci s3://dvc
+          dvc remote modify dagshub-ci --local endpointurl "https://dagshub.com/${GITHUB_REPOSITORY}.s3"
+          dvc remote modify dagshub-ci --local access_key_id "$DAGSHUB_TOKEN"
+          dvc remote modify dagshub-ci --local secret_access_key "$DAGSHUB_TOKEN"
+          dvc pull -r dagshub-ci train calibrate_threshold
 
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin

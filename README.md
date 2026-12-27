@@ -16,7 +16,7 @@ An end-to-end MLOps project for predictive maintenance on the AI4I 2020 dataset 
 
 The M6 monitoring implementation and the Locust dependency are merged into `main`. The local checks passed: Ruff, 66 Pytest tests (2 xfailed), the DVC pipeline, and a local Docker Compose monitoring-stack smoke test.
 
-**The M6 release is not yet verified on EC2.** The latest [Deploy workflow run](https://github.com/LyesArabM/predictive-maintenance-mlops/actions/runs/52113268784) failed while pulling model artifacts from DagsHub, before building or deploying the image. Until a Deploy run is green, EC2 continues to run its previous image. The workflow deploys the API and MCP services; Prometheus and Grafana require the separate `monitoring` Compose profile described below.
+**The M6 release is not yet verified on EC2.** A previous Deploy run failed while pulling model artifacts from DagsHub, before building or deploying the image. Confirm the [Deploy workflow](https://github.com/LyesArabM/predictive-maintenance-mlops/actions/workflows/deploy.yml) is green for the current `main` commit before assuming EC2 is updated. The workflow deploys the API and MCP services; Prometheus and Grafana require the separate `monitoring` Compose profile described below.
 
 ## Architecture
 
@@ -162,7 +162,7 @@ python -m pytest -q -rs
 
 Pushes to `main` trigger `.github/workflows/deploy.yml`. The workflow:
 
-1. Pulls the model artifacts from DagsHub (`dvc pull train calibrate_threshold`). If this step fails, the image build and EC2 deployment are skipped.
+1. Pulls model artifacts from DagsHub using its S3-compatible DVC remote (`dvc pull -r dagshub-ci train calibrate_threshold`). The `DAGSHUB_TOKEN` repository secret is used as both the S3 access key and secret key. If the pull fails, the image build and EC2 deployment are skipped.
 2. Builds and pushes `ghcr.io/lyesarabm/pm-api:<commit-sha>` to GHCR.
 3. Calls `.github/workflows/deploy-ec2.yml` to copy `deploy/` to `~/app` on EC2, set `IMAGE_TAG=<commit-sha>`, run `docker compose -f docker-compose.prod.yml pull api mcp` and `up -d api mcp`.
 4. Runs smoke tests against `/health`, `/ready` (asserting `model_version == <commit-sha>`), `/v1/predict` (overstrain sanity case expects `flagged: true`), and the MCP `get_model_info` tool over `streamable-http` inside EC2 (port `8001` stays bound to `127.0.0.1`).
