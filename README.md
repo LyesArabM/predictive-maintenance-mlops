@@ -10,7 +10,13 @@ An end-to-end MLOps project for predictive maintenance on the AI4I 2020 dataset 
 
 ## Contents
 
-[Architecture](#architecture) · [Quickstart](#quickstart) · [Reproduce](#reproduce-the-pipeline) · [API](#api) · [MCP server](#mcp-server) · [Quality](#quality-assurance) · [Model](#model-development) · [Results](#test-set-results) · [Limitations](#limitations) · [Roadmap](#roadmap) · [Layout](#project-layout)
+[Status](#project-status) · [Architecture](#architecture) · [Quickstart](#quickstart) · [Reproduce](#reproduce-the-pipeline) · [API](#api) · [MCP server](#mcp-server) · [Quality](#quality-assurance) · [Model](#model-development) · [Results](#test-set-results) · [Monitoring](#monitoring-and-retraining) · [Deployment](#deployment-and-rollback) · [Limitations](#limitations) · [Roadmap](#roadmap) · [Layout](#project-layout)
+
+## Project status
+
+The M6 monitoring implementation and the Locust dependency are merged into `main`. The local checks passed: Ruff, 66 Pytest tests (2 xfailed), the DVC pipeline, and a local Docker Compose monitoring-stack smoke test.
+
+**The M6 release is not yet verified on EC2.** The latest [Deploy workflow run](https://github.com/LyesArabM/predictive-maintenance-mlops/actions/runs/52113268784) failed while pulling model artifacts from DagsHub, before building or deploying the image. Until a Deploy run is green, EC2 continues to run its previous image. The workflow deploys the API and MCP services; Prometheus and Grafana require the separate `monitoring` Compose profile described below.
 
 ## Architecture
 
@@ -54,7 +60,9 @@ dvc pull
 uvicorn api.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs. The DagsHub token stays in `.dvc/config.local`, which is never committed.
+Use a DagsHub token with access to the repository's DVC artifacts. Keep it private: the commands above save it to `.dvc/config.local`, which must never be committed. GitHub Actions needs the same current token in the repository Actions secret `DAGSHUB_TOKEN`; a local `.env` file is not available to GitHub runners.
+
+Open http://127.0.0.1:8000/docs. The root path `/` is not an API route and returns 404; use `/docs`, `/health`, or `/ready`.
 
 ## Reproduce the pipeline
 
@@ -70,6 +78,10 @@ dvc repro
 | `calibrate_threshold` | Calibrated final model and cost-based threshold |
 
 Parameters are in `params.yaml`.
+
+For a fresh clone, configure the DagsHub remote credentials and run `dvc pull` before `dvc repro`. The model files and the threshold-sensitivity figure are DVC outputs, not Git files. The DagsHub remote must contain every hash referenced by `dvc.lock`; otherwise `dvc pull` fails and deployment cannot build the image.
+
+If GitHub Actions reports missing DVC cache hashes, verify that those outputs were pushed to the configured DagsHub remote and that the `DAGSHUB_TOKEN` Actions secret has read access. Local DVC credentials do not configure the GitHub runner.
 
 To log to MLflow and run the promotion gate, create a `.env` file with `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD`, then run:
 
@@ -115,7 +127,7 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
 
 Predictions are logged to `data/predictions.db`, which is local and not committed. Configuration variables: `MODEL_PATH`, `THRESHOLD_PATH`, `PREDICTION_DB`, `METRICS_PATH`, `MODEL_VERSION`, `MODEL_ALIAS`.
 
-The API has no authentication and is intended for local development.
+The API has no authentication. Do not expose it directly to untrusted networks; the current EC2 demo uses plain HTTP on port `8000`. For real use, restrict network access or put it behind an authenticated HTTPS reverse proxy.
 
 ## MCP server
 
@@ -141,21 +153,34 @@ npx @modelcontextprotocol/inspector python -m mcp_server.server
 ```bash
 uv pip install -r requirements-dev.txt
 ruff check .
-python -m pytest
+python -m pytest -q -rs
 ```
 
-GitHub Actions runs linting and tests (`.github/workflows/ci.yml`). Data validation runs as the `validate` pipeline stage.
+`requirements-dev.txt` includes the pinned Locust version used for load testing. GitHub Actions runs linting and tests (`.github/workflows/ci.yml`). Data validation runs as the `validate` pipeline stage.
 
 ## Deployment and rollback
 
-Pushes to `main` trigger `.github/workflows/deploy.yml`:
+Pushes to `main` trigger `.github/workflows/deploy.yml`. The workflow:
 
-1. Pulls the model artifacts from DagsHub (`dvc pull train calibrate_threshold`).
+1. Pulls the model artifacts from DagsHub (`dvc pull train calibrate_threshold`). If this step fails, the image build and EC2 deployment are skipped.
 2. Builds and pushes `ghcr.io/lyesarabm/pm-api:<commit-sha>` to GHCR.
 3. Calls `.github/workflows/deploy-ec2.yml` to copy `deploy/` to `~/app` on EC2, set `IMAGE_TAG=<commit-sha>`, run `docker compose -f docker-compose.prod.yml pull api mcp` and `up -d api mcp`.
 4. Runs smoke tests against `/health`, `/ready` (asserting `model_version == <commit-sha>`), `/v1/predict` (overstrain sanity case expects `flagged: true`), and the MCP `get_model_info` tool over `streamable-http` inside EC2 (port `8001` stays bound to `127.0.0.1`).
 
 Required GitHub Actions secrets: `DAGSHUB_TOKEN`, `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`.
+
+The deploy workflow currently starts **only** the API and MCP services. It copies the production Compose and monitoring configuration to EC2, but does not start Prometheus or Grafana. Start those separately after a successful API deployment:
+
+```bash
+cd ~/app
+export IMAGE_TAG=<full-commit-sha-of-the-deployed-image>
+read -s -p "Grafana admin password: " GRAFANA_PASSWORD; echo
+export GRAFANA_PASSWORD
+docker compose -f docker-compose.prod.yml --profile monitoring up -d
+docker compose -f docker-compose.prod.yml --profile monitoring ps
+```
+
+Verify on EC2 with `curl -fsS http://127.0.0.1:8000/health`, `curl -fsS http://127.0.0.1:8000/ready`, and `curl -fsS http://127.0.0.1:3000/api/health`. Grafana is available at `http://<EC2-public-IP>:3000` only if the EC2 security group allows port `3000` from your own IP. Do not open Prometheus port `9090`; it is not published by the production Compose file. The API serves `/metrics` on port `8000`, the same port as the public API, so anyone who can reach that API port can also request `/metrics`.
 
 ### Rollback
 
@@ -167,21 +192,53 @@ HTTPS with a domain and reverse proxy is not configured; the demo uses HTTP on p
 
 ## Monitoring and retraining
 
-The monitoring stack runs locally with `docker compose -f docker-compose.yml up -d --build` (and on EC2 with `--profile monitoring` in `deploy/docker-compose.prod.yml`, keeping Prometheus port `9090` unpublished).
+### Run the local monitoring stack
+
+Install the development tools (including Locust), then start the API, MCP, Prometheus, and Grafana:
+
+```bash
+uv pip install -r requirements-dev.txt
+# Restore DVC-managed model artifacts first if they are not already present.
+dvc pull
+docker compose -f docker-compose.yml up -d --build
+docker compose -f docker-compose.yml ps
+```
+
+Local URLs: API docs at `http://127.0.0.1:8000/docs`, Prometheus at `http://127.0.0.1:9090`, and Grafana at `http://127.0.0.1:3000`. Both monitoring UIs are bound to loopback in local Compose. The local Grafana login is `admin` / `admin` by default; set `GRAFANA_PASSWORD` to override the password.
+
+Check `http://127.0.0.1:9090/api/v1/targets` and confirm the API target is `up`. Grafana provisions a Prometheus datasource, dashboard, and four alert rules from files.
 
 - **Prometheus metrics (`GET /metrics`)**: `http_requests_total`, `http_request_duration_seconds`, `predictions_total{risk_level}`, `prediction_probability`, `drift_detected` (0/1), and `rolling_recall`.
-- **Grafana (`http://127.0.0.1:3000`)**: auto-provisions the Prometheus datasource, the 7-panel dashboard (`deploy/grafana/dashboards/pm-dashboard.json`), and 4 alert rules (`deploy/grafana/provisioning/alerting/alerts.yml`: 5xx > 2%, p95 latency > 250 ms, drift == 1, rolling recall < 0.80). Configure `GF_SMTP_*` environment variables on EC2 to enable email delivery.
+- **Grafana (`http://127.0.0.1:3000`)**: the dashboard is in `deploy/grafana/dashboards/pm-dashboard.json`; alert rules are in `deploy/grafana/provisioning/alerting/alerts.yml` (5xx > 2%, p95 latency > 250 ms, drift == 1, rolling recall < 0.80). The rules are provisioned, but alert delivery still needs a Grafana contact point/notification policy. Configure `GF_SMTP_*` and the contact point to enable email alerts; test each rule deliberately.
 - **Load testing (Locust)**:
+
+  If you are not already running the API through Docker Compose, start it in one terminal:
+
+  ```bash
+  uvicorn api.main:app --host 127.0.0.1 --port 8000
+  ```
+
+  With the Compose stack running, the API is already available on port `8000`; do not start a second copy. Run Locust in another terminal. This uses 50 simulated users for five minutes and saves an HTML report:
+
   ```bash
   locust -f monitoring/locustfile.py --host http://127.0.0.1:8000 --headless -u 50 -r 5 -t 5m --html reports/locust_report.html
   ```
-- **Traffic simulator & feedback** *(drift is **injected** synthetically on tool wear, torque, and air temperature — not observed in a real plant)*:
+
+  The report is generated locally at `reports/locust_report.html`; it is not auto-committed. Record the observed p95 and justify the alert/latency target from the measurement; the target currently configured in Grafana is 250 ms.
+- **Traffic simulator & feedback** *(drift is **injected** synthetically on tool wear, torque, and air temperature—not observed in a real plant)*:
+
   ```bash
   python monitoring/traffic_simulator.py --count 100 --rate 10 --feedback
   python monitoring/traffic_simulator.py --count 100 --rate 10 --drift
   ```
-- **Drift check (`monitoring/check_drift.py`)**: compares `data/processed/train.csv` against the last `N` rows of `data/predictions.db` using `alibi_detect.cd.KSDrift` when installed (otherwise the equivalent `scipy.stats.ks_2samp` + Bonferroni test in `api/monitoring.py`). The API also updates `drift_detected` online against `reports/reference_sample.csv` and updates `rolling_recall` on every `/v1/feedback` call.
-- **Retraining flow (`flows/retrain.py`)**: checks drift and, when drift is flagged (or `--force` is passed), runs `dvc repro` and the promotion gate. Test-set evaluation stays excluded.
+- **Drift check (`monitoring/check_drift.py`)**: compares `data/processed/train.csv` against recent inputs in `data/predictions.db`. It uses `alibi_detect.cd.KSDrift` if Alibi Detect is installed; otherwise it uses the SciPy KS test with Bonferroni correction. The API also updates `drift_detected` online against `reports/reference_sample.csv` and updates `rolling_recall` after `/v1/feedback`.
+- **Retraining flow (`flows/retrain.py`)**: checks drift and, when drift is flagged (or `--force` is passed), reruns the existing DVC pipeline and promotion gate. It does not currently turn the production prediction log into a new training snapshot. Test-set evaluation stays excluded.
+
+To stop local services:
+
+```bash
+docker compose -f docker-compose.yml down
+```
 
 ## Model development
 
@@ -265,8 +322,14 @@ The dataset is licensed under [CC BY 4.0](https://doi.org/10.24432/C5HS5C).
 - [x] Reproducible pipeline
 - [x] Quality checks and CI
 - [x] API, MCP server and cards
-- [x] Docker, Compose and deployment on AWS
-- [x] Monitoring, drift detection and retraining
+- [x] Docker, Compose, and EC2 deployment automation
+- [x] Monitoring implementation and local Prometheus/Grafana validation
+- [ ] Successful M6 image build and smoke-tested deployment on EC2
+- [ ] Start and verify the Prometheus/Grafana profile on EC2
+- [ ] Run Locust and retain its measured HTML report
+- [ ] Test all four Grafana alerts and configure email contact-point delivery
+- [ ] Better Uptime monitor and outage test
+- [ ] ML Canvas iteration 2, slides, recorded demo, and timed rehearsal
 
 ## Project layout
 
@@ -274,9 +337,12 @@ The dataset is licensed under [CC BY 4.0](https://doi.org/10.24432/C5HS5C).
 ├── api                 <- FastAPI service
 ├── data                <- Raw and processed data (tracked with DVC)
 ├── docs                <- Documentation and cards
+├── deploy              <- Production Compose, Prometheus, Grafana dashboard and provisioning
 ├── flows/pipeline.py   <- Prefect flow: dvc repro + promotion gate
+├── flows/retrain.py    <- Drift-triggered retraining flow
 ├── mcp_server          <- MCP server exposing the model
 ├── models              <- Trained models
+├── monitoring          <- Locust, traffic simulation, and drift check scripts
 ├── notebooks           <- Exploration notebooks
 ├── references          <- Reference material
 ├── reports             <- Metrics and figures
@@ -286,5 +352,6 @@ The dataset is licensed under [CC BY 4.0](https://doi.org/10.24432/C5HS5C).
 │   └── modeling        <- Training, calibration, threshold, registry, promotion, evaluation
 ├── dvc.yaml            <- Pipeline stages
 ├── params.yaml         <- Pipeline parameters
-└── requirements.txt    <- Pinned dependencies
+├── requirements.txt    <- Runtime and pipeline dependencies
+└── requirements-dev.txt <- Test, lint, and Locust dependencies
 ```
