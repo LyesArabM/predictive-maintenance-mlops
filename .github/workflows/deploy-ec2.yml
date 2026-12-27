@@ -1,0 +1,176 @@
+name: Deploy EC2 (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        description: GHCR image tag (git commit SHA) to deploy
+        required: true
+        type: string
+
+jobs:
+  deploy_and_smoke_test:
+    runs-on: ubuntu-latest
+    env:
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_USER: ${{ secrets.EC2_USER }}
+      EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      APP_DIR: ~/app
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate inputs and secrets
+        run: |
+          if [ -z "$EC2_HOST" ] || [ -z "$EC2_USER" ] || [ -z "$EC2_SSH_KEY" ]; then
+            echo "Missing one or more required secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY"
+            exit 1
+          fi
+          if [[ ! "$IMAGE_TAG" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "Invalid image_tag format"
+            exit 1
+          fi
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_ec2
+          chmod 600 ~/.ssh/id_ec2
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy compose and monitoring configs to EC2
+        run: |
+          ssh -i ~/.ssh/id_ec2 "$EC2_USER@$EC2_HOST" "mkdir -p $APP_DIR"
+          scp -i ~/.ssh/id_ec2 -r deploy/. "$EC2_USER@$EC2_HOST:$APP_DIR/"
+
+      - name: Pull image and restart services on EC2
+        run: |
+          ssh -i ~/.ssh/id_ec2 "$EC2_USER@$EC2_HOST" "IMAGE_TAG='$IMAGE_TAG' bash -s" <<'EOF'
+          set -euo pipefail
+          cd ~/app
+          export IMAGE_TAG
+          docker compose -f docker-compose.prod.yml pull api mcp
+          docker compose -f docker-compose.prod.yml up -d api mcp
+          docker compose -f docker-compose.prod.yml ps
+          EOF
+
+      - name: Smoke test /health, /ready and /v1/predict
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          host = os.environ["EC2_HOST"]
+          expected_tag = os.environ["IMAGE_TAG"]
+          base_url = f"http://{host}:8000"
+
+          # 1. /health (retry while container boots)
+          for attempt in range(1, 21):
+              try:
+                  with urllib.request.urlopen(f"{base_url}/health", timeout=5) as resp:
+                      if resp.status == 200:
+                          print(f"/health OK on attempt {attempt}")
+                          break
+              except (urllib.error.URLError, TimeoutError) as exc:
+                  print(f"/health attempt {attempt} failed: {exc}")
+              time.sleep(3)
+          else:
+              sys.exit("Smoke test failed: /health did not return 200 in time")
+
+          # 2. /ready (confirm model loaded and exact tag running)
+          for attempt in range(1, 11):
+              try:
+                  with urllib.request.urlopen(f"{base_url}/ready", timeout=5) as resp:
+                      body = json.loads(resp.read().decode("utf-8"))
+                      if resp.status == 200 and body.get("status") == "ready":
+                          version = body.get("model_version")
+                          assert version == expected_tag, (
+                              f"Expected model_version={expected_tag}, got {version}"
+                          )
+                          print(f"/ready OK (model_version={version}, threshold={body.get('threshold')})")
+                          break
+              except (urllib.error.URLError, TimeoutError) as exc:
+                  print(f"/ready attempt {attempt} failed: {exc}")
+              time.sleep(3)
+          else:
+              sys.exit("Smoke test failed: /ready did not report ready in time")
+
+          # 3. /v1/predict sanity case (OVERSTRAIN -> flagged=True)
+          payload = json.dumps({
+              "type": "L",
+              "air_temperature_k": 300,
+              "process_temperature_k": 310,
+              "rotational_speed_rpm": 1400,
+              "torque_nm": 60,
+              "tool_wear_min": 220,
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              f"{base_url}/v1/predict",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=10) as resp:
+              assert resp.status == 200, f"/v1/predict returned HTTP {resp.status}"
+              pred = json.loads(resp.read().decode("utf-8"))
+          assert pred.get("flagged") is True, f"Expected flagged=True for OVERSTRAIN, got {pred}"
+          print(
+              "/v1/predict OK:",
+              f"probability={pred['failure_probability']:.4f}",
+              f"flagged={pred['flagged']}",
+              f"risk_level={pred['risk_level']}",
+          )
+          PY
+
+      - name: Smoke test MCP tool over streamable-http (via SSH)
+        run: |
+          ssh -i ~/.ssh/id_ec2 "$EC2_USER@$EC2_HOST" "IMAGE_TAG='$IMAGE_TAG' bash -s" <<'EOF'
+          set -euo pipefail
+          cd ~/app
+          export IMAGE_TAG
+          docker compose -f docker-compose.prod.yml exec -T mcp python - <<'PY'
+          import asyncio
+          import json
+          import sys
+          import time
+
+          from mcp import ClientSession
+          from mcp.client.streamable_http import streamable_http_client
+
+          async def check_mcp():
+              async with streamable_http_client("http://127.0.0.1:8001/mcp") as (read, write, _):
+                  async with ClientSession(read, write) as session:
+                      await session.initialize()
+                      result = await session.call_tool("get_model_info", {})
+                      if result.isError:
+                          raise RuntimeError(f"MCP tool returned error: {result}")
+                      body = json.loads(result.content[0].text)
+                      assert "threshold" in body, f"Unexpected MCP payload: {body}"
+                      print(
+                          "MCP get_model_info OK:",
+                          f"model_version={body.get('model_version')}",
+                          f"threshold={body.get('threshold')}",
+                      )
+
+          last_err = None
+          for attempt in range(1, 11):
+              try:
+                  asyncio.run(check_mcp())
+                  break
+              except Exception as exc:
+                  last_err = exc
+                  print(f"MCP attempt {attempt} failed: {exc}")
+                  time.sleep(2)
+          else:
+              sys.exit(f"Smoke test failed: MCP check did not pass: {last_err}")
+          PY
+          EOF
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_ec2

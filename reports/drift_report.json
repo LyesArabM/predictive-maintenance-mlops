@@ -1,0 +1,34 @@
+{
+  "backend": "scipy-ks",
+  "is_drift": 1,
+  "n_reference": 8000,
+  "n_recent": 200,
+  "p_val_threshold": 0.01,
+  "per_feature": {
+    "air_temperature_k": {
+      "statistic": 0.41663,
+      "p_value": 3.7883673467854233e-31,
+      "is_drift": true
+    },
+    "process_temperature_k": {
+      "statistic": 0.05488,
+      "p_value": 0.581092157637178,
+      "is_drift": false
+    },
+    "rotational_speed_rpm": {
+      "statistic": 0.07625,
+      "p_value": 0.1968451475314347,
+      "is_drift": false
+    },
+    "torque_nm": {
+      "statistic": 0.58625,
+      "p_value": 3.8455491502297284e-64,
+      "is_drift": true
+    },
+    "tool_wear_min": {
+      "statistic": 0.39188,
+      "p_value": 1.777720361020495e-27,
+      "is_drift": true
+    }
+  }
+}
